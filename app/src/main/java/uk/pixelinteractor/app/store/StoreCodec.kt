@@ -11,6 +11,7 @@ object StoreCodec {
         root.put("notes", JSONArray().also { arr -> state.notes.forEach { arr.put(noteJson(it)) } })
         root.put("journal", JSONArray().also { arr -> state.journal.forEach { arr.put(journalJson(it)) } })
         root.put("lists", JSONArray().also { arr -> state.lists.forEach { arr.put(listJson(it)) } })
+        root.put("turns", JSONArray().also { arr -> state.turns.forEach { arr.put(turnJson(it)) } })
         root.put("sessions", JSONArray().also { arr -> state.sessions.forEach { arr.put(sessionJson(it)) } })
         root.put("downloads", JSONArray().also { arr -> state.downloads.forEach { arr.put(itemJson(it)) } })
         root.put("trail", JSONArray(state.trail))
@@ -31,6 +32,7 @@ object StoreCodec {
         root.put("skipGrokToday", state.skipGrokToday)
         root.put("skipGrokDay", state.skipGrokDay)
         state.dayPlan?.let { root.put("dayPlan", dayPlanJson(it)) }
+        root.put("plans", JSONArray().also { arr -> state.plans.forEach { arr.put(dayPlanJson(it)) } })
         return root.toString()
     }
 
@@ -43,6 +45,7 @@ object StoreCodec {
             notes = root.optJSONArray("notes").mapObjects { noteFrom(it) },
             journal = root.optJSONArray("journal").mapObjects { journalFrom(it) },
             lists = root.optJSONArray("lists").mapObjects { listFrom(it) },
+            turns = root.optJSONArray("turns").mapObjects { turnFrom(it) },
             sessions = root.optJSONArray("sessions").mapObjects { sessionFrom(it) },
             downloads = root.optJSONArray("downloads").mapObjects { itemFrom(it) },
             trail = root.optJSONArray("trail").stringList(),
@@ -65,7 +68,8 @@ object StoreCodec {
             acrobat = root.optBoolean("acrobat"),
             skipGrokToday = root.optBoolean("skipGrokToday"),
             skipGrokDay = root.optString("skipGrokDay"),
-            dayPlan = root.optJSONObject("dayPlan")?.let { dayPlanFrom(it) }
+            dayPlan = root.optJSONObject("dayPlan")?.let { dayPlanFrom(it) },
+            plans = root.optJSONArray("plans").mapObjects { dayPlanFrom(it) }
         )
     }
 
@@ -116,6 +120,16 @@ object StoreCodec {
     private fun journalFrom(o: JSONObject) = JournalEntry(
         day = o.optString("day"),
         kind = o.optString("kind"),
+        text = o.optString("text"),
+        at = o.optLong("at")
+    )
+
+    private fun turnJson(turn: SpokenTurn) = JSONObject()
+        .put("day", turn.day).put("role", turn.role).put("text", turn.text).put("at", turn.at)
+
+    private fun turnFrom(o: JSONObject) = SpokenTurn(
+        day = o.optString("day"),
+        role = o.optString("role"),
         text = o.optString("text"),
         at = o.optLong("at")
     )
@@ -222,6 +236,7 @@ data class StoreState(
     val notes: List<VoiceNote> = emptyList(),
     val journal: List<JournalEntry> = emptyList(),
     val lists: List<SavedList> = emptyList(),
+    val turns: List<SpokenTurn> = emptyList(),
     val sessions: List<ResearchSession> = emptyList(),
     val downloads: List<SavedItem> = emptyList(),
     val trail: List<String> = emptyList(),
@@ -239,5 +254,6 @@ data class StoreState(
     val acrobat: Boolean = false,
     val skipGrokToday: Boolean = false,
     val skipGrokDay: String = "",
-    val dayPlan: DayPlan? = null
+    val dayPlan: DayPlan? = null,
+    val plans: List<DayPlan> = emptyList()
 )

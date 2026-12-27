@@ -3,8 +3,8 @@
 Watson is the voice navigator for your Pixel. It is not a screen reader. The full screen reader is a future request and is not in this app.
 
 Application id: `uk.pixelinteractor.app`  
-Version: `0.3.1`  
-Debug APK: `watson-0.3.1-debug.apk`
+Version: `0.3.2`  
+Debug APK: `watson-0.3.2-debug.apk`
 
 This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots, and the accessibility actions need a check on the Pixel.
 
@@ -28,18 +28,19 @@ This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots,
 - **Pinpoint bookmarks** in long articles or saved Project Gutenberg text, and return without a screen reader.
 - **App-trouble**: I'm in trouble with an app. Screen replica, difficult controls, screenshot and text recognition, known issues if a network is present, or too hard.
 - A **teachable starter music** list.
-- **Saved lists** of up to seven links with notes.
+- **Saved lists** of up to seven links with notes. Curated research lists are saved automatically, up to 20 links, and can be recalled later by topic, including on a later day.
 - **Voice notes**, including previous day's notes.
 - **Day journal**.
 - **Judged shortlists** and a research companion, with the list at the top of the screen when TalkBack is on, and voice-only in sandbox.
-- **Grok by default** for research and internet requests, unless you say don't ring Grok or don't use Grok. Grok's nudge and structured plan are stored for the day. Say ring Grok, with or without extra words, to ask again. Say follow the plan to use held instructions. The API key is not in the app. You can enter it later. If there is no key or no network, Watson says so and continues from saved notes. The model name is `grok-2-latest`.
+- **Grok by default** for research and internet requests, including loosely phrased requests, unless you say don't ring Grok or don't use Grok. Grok's nudge and structured plan stay with the ongoing project after the date changes. Say ring Grok, with or without extra words, to ask again. Say follow the plan to use held instructions. The API key is not in the app. You can enter it later. If there is no key or no network, Watson says it is using the offline fallback. The model name is `grok-2-latest`.
+- **Offline memory** across days and weeks: lists, notes, plans, journal, and conversation. Say where do things stand, this week, recall the pottery list, or where does the pottery project stand. This is stored recall, not Grok-style reasoning. Limits: 80 lists, 400 notes, 400 journal entries, 400 spoken turns, 40 sessions, 20 plans, 30 downloads, 200 saved items.
 - **Lost and reroute**, keeping the journal and position, with an offline fallback from saved downloads.
 - **Save reminder**: you haven't saved that.
 - In-app speech voice choice. Watson uses media volume. TalkBack volume stays separate where Android allows.
 
 ## How to install
 
-1. Copy `watson-0.3.1-debug.apk` to the phone.
+1. Copy `watson-0.3.2-debug.apk` to the phone.
 2. Open the file. Allow install from this source if Android asks. This updates the installed `uk.pixelinteractor.app` if that is the package already on the phone.
 3. Open Watson. Allow the microphone, and notifications if Android asks.
 4. For app switcher, page mapping, form filling, acrobat jumps, screenshots, home-page swipes, and 5 percent jumps: Settings, Accessibility, Watson navigator. Turn it on yourself.

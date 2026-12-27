@@ -7,13 +7,19 @@ import uk.pixelinteractor.app.music.MusicRecommender
 import uk.pixelinteractor.app.nav.CommandParser
 import uk.pixelinteractor.app.nav.ParsedCommand
 import uk.pixelinteractor.app.profile.FieldMatcher
+import uk.pixelinteractor.app.research.DayRecall
 import uk.pixelinteractor.app.research.GrokClient
 import uk.pixelinteractor.app.research.GrokGate
 import uk.pixelinteractor.app.research.GrokPlanParser
 import uk.pixelinteractor.app.research.OfflineJudge
+import uk.pixelinteractor.app.research.ResearchPhrases
 import uk.pixelinteractor.app.store.DayPlan
+import uk.pixelinteractor.app.store.LinkNote
+import uk.pixelinteractor.app.store.MemoryLimits
 import uk.pixelinteractor.app.store.SavedItem
+import uk.pixelinteractor.app.store.SavedList
 import uk.pixelinteractor.app.store.ShortItem
+import uk.pixelinteractor.app.store.SpokenTurn
 import uk.pixelinteractor.app.store.StoreCodec
 import uk.pixelinteractor.app.store.StoreState
 import uk.pixelinteractor.app.store.UnsavedLike
@@ -92,6 +98,13 @@ class CommandParserTest {
         assertEquals(ParsedCommand.Kind.FOLLOW_PLAN, CommandParser.parse("follow the plan").kind)
         assertEquals(true, GrokGate.refuses("don't ring Grok"))
         assertEquals(true, GrokGate.asksAgain("ring grok about history"))
+        assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("the earliest interesting pottery found by archaeologists").kind)
+        assertEquals(ParsedCommand.Kind.RECALL_LIST, CommandParser.parse("recall the pottery list").kind)
+        assertEquals(ParsedCommand.Kind.RECALL_LIST, CommandParser.parse("recalling the pottery list").kind)
+        assertEquals(ParsedCommand.Kind.RECALL_DAY, CommandParser.parse("where do things stand").kind)
+        assertEquals(ParsedCommand.Kind.RECALL_WEEK, CommandParser.parse("this week").kind)
+        assertEquals(ParsedCommand.Kind.RECALL_PROJECT, CommandParser.parse("where does the pottery project stand").kind)
+        assertEquals(true, ResearchPhrases.looksLikeResearch("curate a list of varied resources on pottery"))
     }
 
     @Test
@@ -129,6 +142,42 @@ class CommandParserTest {
         assertEquals("Use a text course.", parsed.nudge)
         assertEquals("LearnCpp", parsed.items.first().title)
         assertEquals("Open https://www.learncpp.com/", parsed.instructions.first())
+        val memory = StoreCodec.decode(
+            StoreCodec.encode(
+                StoreState(
+                    lists = listOf(
+                        SavedList(
+                            "1",
+                            "earliest interesting pottery",
+                            listOf(LinkNote("British Museum", "https://www.britishmuseum.org/", "institution"))
+                        )
+                    ),
+                    turns = listOf(SpokenTurn("2026-12-20", "heard", "pottery research")),
+                    dayPlan = DayPlan(
+                        day = "2026-12-20",
+                        request = "pottery",
+                        nudge = "Start with museum pages.",
+                        discipline = "pottery",
+                        criteria = "earliest pottery"
+                    ),
+                    plans = listOf(
+                        DayPlan(
+                            day = "2026-12-20",
+                            request = "pottery",
+                            nudge = "Start with museum pages.",
+                            discipline = "pottery",
+                            criteria = "earliest pottery"
+                        )
+                    )
+                )
+            )
+        )
+        assertEquals("earliest interesting pottery", memory.lists.first().title)
+        assertEquals("Start with museum pages.", memory.dayPlan?.nudge)
+        assertTrue(DayRecall.project(memory, "pottery").contains("pottery"))
+        assertTrue(DayRecall.offlineAnswer(memory, "2026-12-27", "pottery").contains("offline fallback"))
+        assertEquals(80, MemoryLimits.LISTS)
+        assertEquals(400, MemoryLimits.TURNS)
         val list = OfflineJudge.shortlist(
             "accessible introduction to C++",
             decoded.items,

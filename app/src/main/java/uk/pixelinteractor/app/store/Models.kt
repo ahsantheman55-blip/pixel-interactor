@@ -76,6 +76,13 @@ data class UnsavedLike(
     val at: Long = System.currentTimeMillis()
 )
 
+data class SpokenTurn(
+    val day: String,
+    val role: String,
+    val text: String,
+    val at: Long = System.currentTimeMillis()
+)
+
 data class DayPlan(
     val day: String,
     val request: String,

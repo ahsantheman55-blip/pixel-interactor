@@ -88,6 +88,10 @@ data class ParsedCommand(
         DOWNLOAD_PAGE,
         OPEN_DOWNLOADS,
         SCREEN_READER_REFUSED,
+        RECALL_LIST,
+        RECALL_DAY,
+        RECALL_WEEK,
+        RECALL_PROJECT,
         UNKNOWN
     }
 }
@@ -247,6 +251,14 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.OPEN_DOWNLOADS)
             "build a screen reader", "full screen reader" ->
                 return ParsedCommand(ParsedCommand.Kind.SCREEN_READER_REFUSED)
+            "where do things stand", "where things stand", "what did we do today",
+            "today's conversation", "todays conversation", "day context",
+            "recall today", "recall the day", "where are we" ->
+                return ParsedCommand(ParsedCommand.Kind.RECALL_DAY)
+            "this week", "recall this week", "what did we do this week" ->
+                return ParsedCommand(ParsedCommand.Kind.RECALL_WEEK)
+            "saved lists", "my saved lists", "read my lists" ->
+                return ParsedCommand(ParsedCommand.Kind.READ_LISTS)
         }
 
         if (text.startsWith("home page ")) {
@@ -301,17 +313,17 @@ object CommandParser {
             val note = text.removePrefix("take a note ").removePrefix("note that ").removePrefix("remember this note ").trim()
             return ParsedCommand(ParsedCommand.Kind.TAKE_NOTE, note)
         }
-        if (text.startsWith("find ") && (text.contains("introduction") || text.contains("research") ||
-                text.contains("article") || text.contains("accessible") || text.contains("shortlist") ||
-                text.startsWith("find a ") || text.startsWith("find me "))
-        ) {
-            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
+        if (uk.pixelinteractor.app.research.ResearchPhrases.looksLikeListRecall(text)) {
+            return ParsedCommand(ParsedCommand.Kind.RECALL_LIST, text)
         }
-        if (text.startsWith("research ") || text.startsWith("shortlist ") || text.startsWith("judge ")) {
-            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text.substringAfter(" ").trim())
+        if (uk.pixelinteractor.app.research.ResearchPhrases.looksLikeProjectRecall(text)) {
+            return ParsedCommand(ParsedCommand.Kind.RECALL_PROJECT, text)
         }
-        if (text.startsWith("carry on with ") || text.startsWith("continue ")) {
-            return ParsedCommand(ParsedCommand.Kind.CARRY_ON_RESEARCH, text.substringAfter(" ").trim())
+        if (uk.pixelinteractor.app.research.ResearchPhrases.looksLikeWeekRecall(text)) {
+            return ParsedCommand(ParsedCommand.Kind.RECALL_WEEK, text)
+        }
+        if (uk.pixelinteractor.app.research.ResearchPhrases.looksLikeDayRecall(text)) {
+            return ParsedCommand(ParsedCommand.Kind.RECALL_DAY, text)
         }
         if (uk.pixelinteractor.app.research.GrokGate.refuses(text)) {
             val rest = text
@@ -335,6 +347,23 @@ object CommandParser {
         }
         if (text.startsWith("follow the plan ") || text.startsWith("follow grok ")) {
             return ParsedCommand(ParsedCommand.Kind.FOLLOW_PLAN, text.substringAfter(" ").trim())
+        }
+        if (text.startsWith("find ") && (text.contains("introduction") || text.contains("research") ||
+                text.contains("article") || text.contains("accessible") || text.contains("shortlist") ||
+                text.startsWith("find a ") || text.startsWith("find me "))
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
+        }
+        if (uk.pixelinteractor.app.research.ResearchPhrases.looksLikeResearch(text) &&
+            !text.startsWith("tap ") && !text.startsWith("click ")
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
+        }
+        if (text.startsWith("research ") || text.startsWith("shortlist ") || text.startsWith("judge ")) {
+            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text.substringAfter(" ").trim())
+        }
+        if (text.startsWith("carry on with ") || text.startsWith("continue ")) {
+            return ParsedCommand(ParsedCommand.Kind.CARRY_ON_RESEARCH, text.substringAfter(" ").trim())
         }
         if (text.startsWith("daily rules ") || text.startsWith("todays rules ") || text.startsWith("today's rules ")) {
             return ParsedCommand(ParsedCommand.Kind.DAILY_RULES, text.substringAfter("rules ").trim())

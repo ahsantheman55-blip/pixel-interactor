@@ -7,6 +7,7 @@ import uk.pixelinteractor.app.a11y.WatsonAccessibilityService
 import uk.pixelinteractor.app.music.MusicRecommender
 import uk.pixelinteractor.app.net.NetworkCheck
 import uk.pixelinteractor.app.net.PageFetch
+import uk.pixelinteractor.app.research.DayRecall
 import uk.pixelinteractor.app.research.GrokClient
 import uk.pixelinteractor.app.research.GrokGate
 import uk.pixelinteractor.app.research.OfflineJudge
@@ -126,9 +127,30 @@ class PhaseTwo(
             ParsedCommand.Kind.READ_LISTS -> {
                 val lists = store.snapshot().lists
                 if (lists.isEmpty()) say("No saved lists yet.")
-                else say(lists.takeLast(3).joinToString(" ") { list ->
+                else say(lists.takeLast(8).joinToString(" ") { list ->
                     "${list.title}: ${list.links.joinToString("; ") { it.title }}."
                 })
+                true
+            }
+            ParsedCommand.Kind.RECALL_LIST -> {
+                recallList(command.argument.ifBlank { raw })
+                true
+            }
+            ParsedCommand.Kind.RECALL_DAY -> {
+                say(DayRecall.context(store.snapshot(), store.today()))
+                true
+            }
+            ParsedCommand.Kind.RECALL_WEEK -> {
+                val day = if ((command.argument.ifBlank { raw }).contains("yesterday")) store.yesterday() else store.today()
+                if ((command.argument.ifBlank { raw }).contains("yesterday") && !(command.argument.ifBlank { raw }).contains("week")) {
+                    say(DayRecall.context(store.snapshot(), day))
+                } else {
+                    say(DayRecall.week(store.snapshot(), store.weekDays()))
+                }
+                true
+            }
+            ParsedCommand.Kind.RECALL_PROJECT -> {
+                say(DayRecall.project(store.snapshot(), command.argument.ifBlank { raw }))
                 true
             }
             ParsedCommand.Kind.TAKE_NOTE -> {
@@ -336,10 +358,18 @@ class PhaseTwo(
     fun researchActive(): Boolean = store.activeSession() != null || store.snapshot().readingText.isNotBlank() || store.todayPlan() != null
 
     fun speakHeldPlan() {
-        val plan = store.todayPlan() ?: return
+        val plan = store.heldPlan() ?: return
         val next = plan.instructions.getOrNull(plan.instructionIndex).orEmpty()
         val extra = if (next.isNotBlank()) " Next instruction: $next." else ""
-        say("Today's Grok plan is held. ${plan.nudge}$extra")
+        say("The held research plan from ${plan.day} is still stored. ${plan.nudge}$extra")
+    }
+
+    fun recordHeard(text: String) {
+        store.recordTurn("heard", text)
+    }
+
+    fun recordSpoken(text: String) {
+        store.recordTurn("watson", text)
     }
 
     fun onApp(pkg: String) {
@@ -351,20 +381,25 @@ class PhaseTwo(
     private fun startResearch(criteria: String, raw: String) {
         val skip = shouldSkipGrok(raw)
         if (skip) {
-            say("You asked me not to ring Grok. I will make the shortlist from saved notes.")
-            finishLocalResearch(criteria, "You asked me not to ring Grok. This shortlist uses saved notes and a small starter catalogue.")
+            say("You asked me not to ring Grok. I am using the offline fallback.")
+            finishLocalResearch(criteria, DayRecall.offlineAnswer(store.snapshot(), store.today(), criteria))
             return
         }
         say("I am ringing Grok for this research, unless you say don't.")
         background {
-            val plan = ringGrokForPlan(criteria)
+            val plan = ringGrokForPlan(
+                "Make a curated list of varied accessible resources. Mix YouTube videos by link, academic institutions, Project Gutenberg, and specialised material where they fit. Request: $criteria"
+            )
             val saved = store.snapshot().items + store.snapshot().downloads
             var items = plan?.items.orEmpty()
             var sourceNote = when {
-                plan != null -> "Grok gave a nudge, and I am holding today's plan. ${plan.nudge}"
-                !store.hasGrokKey() -> "No Grok key is stored. I continued from saved notes."
-                !NetworkCheck.online(context) -> "There is no network, so I cannot ring Grok. I continued from saved notes."
-                else -> "Grok did not return a plan. I continued from saved notes."
+                plan != null -> "Grok gave a nudge, and I am holding the plan. ${plan.nudge}"
+                !store.hasGrokKey() -> "No Grok key is stored. I am using the offline fallback."
+                !NetworkCheck.online(context) -> "There is no network, so I cannot ring Grok. I am using the offline fallback."
+                else -> "Grok did not return a plan. I am using the offline fallback."
+            }
+            if (plan == null) {
+                sourceNote += " ${DayRecall.offlineAnswer(store.snapshot(), store.today(), criteria)}"
             }
             if (items.isEmpty()) {
                 items = OfflineJudge.shortlist(criteria, saved, 8)
@@ -389,14 +424,15 @@ class PhaseTwo(
                 notes = plan?.nudge.orEmpty()
             )
             store.saveSession(session)
+            autoSaveCurated(criteria, session.items)
             store.addTrail(criteria)
             store.journal("research", criteria)
             main.post {
                 showShortlist(session.items, !sandbox())
                 val spoken = session.items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
                 val mode = if (sandbox()) "Sandbox mode, so this list is voice only." else "The list is at the top of the Watson screen for TalkBack."
-                val held = if (plan != null) " The plan is stored for today. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
-                say("$sourceNote $mode $spoken$held")
+                val held = if (plan != null) " The plan is stored for this project. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
+                say("$sourceNote $mode $spoken$held The list is saved. You can recall it later by topic.")
             }
         }
     }
@@ -412,11 +448,12 @@ class PhaseTwo(
                 items = items
             )
             store.saveSession(session)
+            autoSaveCurated(criteria, session.items)
             store.addTrail(criteria)
             main.post {
                 showShortlist(session.items, !sandbox())
                 val spoken = session.items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
-                say("$sourceNote $spoken")
+                say("$sourceNote $spoken The list is saved.")
             }
         }
     }
@@ -465,18 +502,15 @@ class PhaseTwo(
             return
         }
         if (!store.hasGrokKey()) {
-            say("No Grok key is stored. You can enter one later on the Watson screen. Meanwhile I will reason from saved notes. ${OfflineJudge.opinion(prompt)}")
-            val notes = store.snapshot().notes.map { it.text } + store.snapshot().items.map { it.title + " " + it.notes }
-            val pertinent = OfflineJudge.pertinence(prompt, notes)
-            if (pertinent.isNotEmpty()) say(pertinent.joinToString(" "))
-            store.todayPlan()?.let { holdPlan(it, it.items) }
+            say("No Grok key is stored. You can enter one later on the Watson screen. ${DayRecall.offlineAnswer(store.snapshot(), store.today(), prompt)}")
+            store.heldPlan()?.let { holdPlan(it, it.items) }
             return
         }
         if (!NetworkCheck.online(context)) {
-            say("There is no network, so I cannot ring Grok. I will use saved notes and downloads.")
-            store.todayPlan()?.let { plan ->
+            say("There is no network, so I cannot ring Grok. ${DayRecall.offlineAnswer(store.snapshot(), store.today(), prompt)}")
+            store.heldPlan()?.let { plan ->
                 holdPlan(plan, plan.items)
-                say("Today's earlier plan is still held. ${plan.nudge}")
+                say("The held plan from ${plan.day} is still stored. ${plan.nudge}")
             } ?: openDownloadsFallback()
             return
         }
@@ -496,7 +530,10 @@ class PhaseTwo(
                     items = plan.items.ifEmpty { store.activeSession()?.items.orEmpty() },
                     notes = plan.nudge
                 )
-                if (session.items.isNotEmpty()) store.saveSession(session)
+                if (session.items.isNotEmpty()) {
+                    store.saveSession(session)
+                    autoSaveCurated(plan.criteria.ifBlank { prompt }, session.items)
+                }
                 showShortlist(session.items, !sandbox())
                 val spoken = session.items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
                 say("${plan.nudge} I am holding today's plan. $spoken Say follow the plan if you want the next instruction.")
@@ -528,7 +565,7 @@ class PhaseTwo(
                 !NetworkCheck.online(context) -> "There is no network, so I cannot ring Grok."
                 else -> "No Grok key is stored."
             }
-            say("You are in ${store.snapshot().lastPlace.ifBlank { "this research" }}. I kept the journal and position. $why Offline fallback: saved downloads and notes.")
+            say("You are in ${store.snapshot().lastPlace.ifBlank { "this research" }}. I kept the journal and position. $why ${DayRecall.offlineAnswer(store.snapshot(), store.today(), raw)}")
             openDownloadsFallback()
         }
     }
@@ -784,10 +821,39 @@ class PhaseTwo(
         say("Give me a YouTube search, a video link, or a playlist link. I do not press YouTube buttons, and I cannot read watch history.")
     }
 
+    private fun recallList(query: String) {
+        val list = store.findList(query)
+        if (list == null) {
+            say("I cannot find that saved list. ${DayRecall.context(store.snapshot(), store.today())}")
+            return
+        }
+        val items = list.links.map { ShortItem(it.title, it.note, it.url, "saved-list") }
+        store.saveSession(
+            ResearchSession(
+                id = UUID.randomUUID().toString(),
+                discipline = list.title,
+                criteria = list.title,
+                items = items
+            )
+        )
+        showShortlist(items, !sandbox())
+        say("Recalling ${list.title}. ${items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")}")
+    }
+
+    private fun autoSaveCurated(topic: String, items: List<ShortItem>) {
+        if (items.isEmpty()) return
+        val title = topic.replace(Regex("\\s+"), " ").trim().take(80).ifBlank { "research list" }
+        store.saveCuratedList(
+            title,
+            items.map { LinkNote(it.title, it.url, it.summary) },
+            limit = 20
+        )
+    }
+
     private fun followPlan(service: WatsonAccessibilityService?) {
-        val plan = store.todayPlan()
+        val plan = store.heldPlan()
         if (plan == null) {
-            say("No Grok plan is held for today.")
+            say("No Grok plan is held for this project.")
             return
         }
         val instruction = plan.instructions.getOrNull(plan.instructionIndex)
@@ -858,7 +924,7 @@ class PhaseTwo(
     }
 
     private fun heldRequest(): String {
-        return store.todayPlan()?.request ?: store.activeSession()?.criteria ?: "Continue today's research."
+        return store.heldPlan()?.request ?: store.activeSession()?.criteria ?: "Continue today's research."
     }
 
     private fun openHeldUrl(url: String, spoken: String) {

@@ -45,7 +45,7 @@ class WatsonStore(context: Context) {
 
     fun saveItem(kind: String, title: String, url: String, text: String, category: String, notes: String = ""): SavedItem {
         val item = SavedItem(newId(), kind, title, url, text, category.ifBlank { "general" }, notes)
-        update { it.copy(items = it.items + item) }
+        update { it.copy(items = (it.items + item).takeLast(MemoryLimits.ITEMS)) }
         return item
     }
 
@@ -57,7 +57,7 @@ class WatsonStore(context: Context) {
 
     fun addNote(text: String): VoiceNote {
         val note = VoiceNote(newId(), today(), text)
-        update { it.copy(notes = it.notes + note) }
+        update { it.copy(notes = (it.notes + note).takeLast(MemoryLimits.NOTES)) }
         journal("note", text)
         return note
     }
@@ -66,14 +66,14 @@ class WatsonStore(context: Context) {
 
     fun journal(kind: String, text: String) {
         val entry = JournalEntry(today(), kind, text)
-        update { it.copy(journal = (it.journal + entry).takeLast(400)) }
+        update { it.copy(journal = (it.journal + entry).takeLast(MemoryLimits.JOURNAL)) }
     }
 
     fun journalFor(day: String): List<JournalEntry> = snapshot().journal.filter { it.day == day }
 
     fun addTrail(place: String) {
         if (place.isBlank()) return
-        update { it.copy(trail = (it.trail + place).takeLast(40), lastPlace = place) }
+        update { it.copy(trail = (it.trail + place).takeLast(MemoryLimits.TRAIL), lastPlace = place) }
     }
 
     fun savePinpoint(title: String, url: String, percent: Int, snippet: String, paragraphIndex: Int): Pinpoint {
@@ -84,16 +84,54 @@ class WatsonStore(context: Context) {
     }
 
     fun saveList(title: String, links: List<LinkNote>): SavedList {
-        val list = SavedList(newId(), title, links.take(7))
-        update { it.copy(lists = it.lists + list) }
-        journal("list", title)
+        return saveCuratedList(title, links, limit = 7)
+    }
+
+    fun saveCuratedList(title: String, links: List<LinkNote>, limit: Int = 20): SavedList {
+        val cleanTitle = title.ifBlank { "research list" }
+        val list = SavedList(newId(), cleanTitle, links.take(limit))
+        update { state ->
+            val others = state.lists.filterNot { it.title.equals(cleanTitle, ignoreCase = true) }
+            state.copy(lists = (others + list).takeLast(MemoryLimits.LISTS))
+        }
+        journal("list", cleanTitle)
         return list
     }
+
+    fun findList(query: String): SavedList? {
+        val needle = query.lowercase()
+            .replace("the ", " ")
+            .replace(" list", " ")
+            .replace("recall", " ")
+            .replace("recalling", " ")
+            .replace("saved", " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val lists = snapshot().lists
+        if (lists.isEmpty()) return null
+        if (needle.isBlank()) return lists.last()
+        lists.lastOrNull { it.title.equals(needle, ignoreCase = true) }?.let { return it }
+        lists.lastOrNull { it.title.contains(needle, ignoreCase = true) }?.let { return it }
+        val words = needle.split(" ").filter { it.length > 2 }
+        return lists.maxByOrNull { list ->
+            words.count { word -> list.title.lowercase().contains(word) || list.links.any { it.title.lowercase().contains(word) || it.note.lowercase().contains(word) } }
+        }?.takeIf { list ->
+            words.any { word -> list.title.lowercase().contains(word) }
+        }
+    }
+
+    fun recordTurn(role: String, text: String) {
+        if (text.isBlank()) return
+        val turn = SpokenTurn(today(), role, text.take(500))
+        update { it.copy(turns = (it.turns + turn).takeLast(MemoryLimits.TURNS)) }
+    }
+
+    fun turnsFor(day: String): List<SpokenTurn> = snapshot().turns.filter { it.day == day }
 
     fun saveSession(session: ResearchSession) {
         update { state ->
             val others = state.sessions.filter { it.id != session.id }
-            state.copy(sessions = others + session, activeSessionId = session.id)
+            state.copy(sessions = (others + session).takeLast(MemoryLimits.SESSIONS), activeSessionId = session.id)
         }
     }
 
@@ -116,18 +154,42 @@ class WatsonStore(context: Context) {
 
     fun saveDownload(title: String, text: String, url: String = "") {
         val item = SavedItem(newId(), "download", title, url, text, "downloads")
-        update { it.copy(downloads = (it.downloads + item).takeLast(30)) }
+        update { it.copy(downloads = (it.downloads + item).takeLast(MemoryLimits.DOWNLOADS)) }
     }
 
-    fun todayPlan(): DayPlan? {
-        val plan = snapshot().dayPlan ?: return null
-        return plan.takeIf { it.day == today() }
+    fun todayPlan(): DayPlan? = heldPlan()
+
+    fun heldPlan(): DayPlan? = snapshot().dayPlan ?: snapshot().plans.lastOrNull()
+
+    fun planFor(query: String): DayPlan? {
+        val needle = query.lowercase().trim()
+        val plans = snapshot().plans + listOfNotNull(snapshot().dayPlan)
+        if (needle.isBlank()) return heldPlan()
+        return plans.lastOrNull {
+            it.discipline.contains(needle, true) ||
+                it.criteria.contains(needle, true) ||
+                it.request.contains(needle, true)
+        } ?: heldPlan()
     }
 
     fun saveDayPlan(plan: DayPlan) {
-        update { it.copy(dayPlan = plan.copy(day = today())) }
-        journal("day-plan", plan.nudge.ifBlank { plan.request })
+        val stored = plan.copy(day = plan.day.ifBlank { today() })
+        update { state ->
+            val others = state.plans.filterNot {
+                it.discipline.equals(stored.discipline, true) && it.criteria.equals(stored.criteria, true)
+            }
+            state.copy(dayPlan = stored, plans = (others + stored).takeLast(MemoryLimits.PLANS))
+        }
+        journal("day-plan", stored.nudge.ifBlank { stored.request })
     }
+
+    fun daysAgo(days: Int): String {
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.DATE, -days)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(cal.time)
+    }
+
+    fun weekDays(): List<String> = (0..6).map { daysAgo(it) }
 
     fun skipGrokToday(): Boolean {
         val state = snapshot()
@@ -152,4 +214,17 @@ class WatsonStore(context: Context) {
     }
 
     private fun newId(): String = UUID.randomUUID().toString()
+}
+
+object MemoryLimits {
+    const val ITEMS = 200
+    const val NOTES = 400
+    const val JOURNAL = 400
+    const val LISTS = 80
+    const val TURNS = 400
+    const val SESSIONS = 40
+    const val PLANS = 20
+    const val DOWNLOADS = 30
+    const val TRAIL = 40
+    const val CURATED_LINKS = 20
 }

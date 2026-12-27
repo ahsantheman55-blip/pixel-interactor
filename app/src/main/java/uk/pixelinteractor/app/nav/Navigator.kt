@@ -67,6 +67,7 @@ class Navigator(
             return
         }
         haptics.listenStop()
+        phaseTwo?.recordHeard(raw)
         when (dialog) {
             Dialog.WAIT_CONFIRM -> {
                 if (CommandParser.parse(raw).kind == ParsedCommand.Kind.CONFIRMED) {
@@ -263,7 +264,9 @@ class Navigator(
                 } else if (looksLikeTypingRequest(command.argument)) {
                     dialog = Dialog.WAIT_CONFIRM
                     say("What do you want to type? Say confirmed to start.")
-                } else if (looksLikeResearch(command.argument)) {
+                } else if (looksLikeResearch(command.argument) ||
+                    uk.pixelinteractor.app.research.ResearchPhrases.looksLikeResearch(command.argument)
+                ) {
                     say("I understood a research request: ${command.argument}.")
                     phaseTwo?.handle(ParsedCommand(ParsedCommand.Kind.RESEARCH, command.argument), raw, service)
                         ?: say("I did not catch a command. Say what can you do.")
@@ -525,7 +528,7 @@ class Navigator(
     }
 
     private fun commandList(): String {
-        return "Say what's the plan, app switcher, back out, next one, skip this, stay here, read again, mark it, take me home, next page, jump forward, jump back, map the page, jump to content, fill the form, confirmed, stop dictating, please go back to the previous text box, search YouTube for, acrobat mode, save this, save this position, I'm in trouble with an app, take a note, day journal, recommend music, find a good introduction to, choose this one, save where we were, carry on with that research, ring Grok, don't ring Grok, follow the plan, I'm lost, list voices, go to sleep, or wake up."
+        return "Say what's the plan, app switcher, back out, next one, skip this, stay here, read again, mark it, take me home, next page, jump forward, jump back, map the page, jump to content, fill the form, confirmed, stop dictating, please go back to the previous text box, search YouTube for, acrobat mode, save this, save this position, I'm in trouble with an app, take a note, day journal, recommend music, find a good introduction to, choose this one, save where we were, carry on with that research, ring Grok, don't ring Grok, follow the plan, recall the pottery list, where do things stand, this week, where does the pottery project stand, I'm lost, list voices, go to sleep, or wake up."
     }
 
     private fun storeAcrobat(): Boolean {
@@ -546,6 +549,7 @@ class Navigator(
             text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
         } else text
         setStatus(spoken)
+        phaseTwo?.recordSpoken(spoken)
         tts.speak(spoken)
     }
 }
