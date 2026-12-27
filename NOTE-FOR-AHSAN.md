@@ -1,23 +1,25 @@
-# Note for Ahsan: Watson 0.4.0
+# Note for Ahsan: Watson 0.5.0
 
-Watson, version 0.4.0, is ready as a debug APK named `watson-0.4.0-debug.apk`. The package is `uk.pixelinteractor.app`, so it should update the installed app if that is the same package.
+Watson, version 0.5.0, is ready as a debug APK named `watson-0.5.0-debug.apk`. The package is `uk.pixelinteractor.app`, so it should update the installed app if that is the same package.
 
 This build was not tested on your phone.
 
-## What this build is for
+## What changed
 
-The new core is reading. Watson finds resources, reads them aloud, organises them, picks relevant parts, and offers choices. Say I want to study something, or name the subject. Say next one to advance. Say move on when you want to leave a topic.
+Grok is still optional. If there is no key, no network, or Grok does not answer, Watson now thinks out loud. It says the steps it actually took. It does not stop at a label such as local reasoning.
 
-Curated lists are not cut to 10 or 20 items. The store is sized for thousands of sources and YouTube titles, links, descriptions, and notes. It does not download video files.
+Those steps use two stores on the phone:
+- the event log: where Watson was opened from, navigation, and deliberate settings changes
+- the cleaned journal: notes, bookmarks, saved items, research points, and similar entries you meant to keep
 
-Chess test games use the same reading core. Watson holds a game from a move list, talks through it, and can jump, try a move, and return to the recorded game. Genuine judgment is the aim. Rules only keep the bookkeeping.
+Heard speech and Watson's own spoken replies are not stored as journal content.
 
-Grok rings for complex research unless you say don't ask Grok or don't use Grok. The key box is still on the Watson screen. No key is built in. The model name is grok-4.7.
+After the thinking, Watson gives a real answer, or it says what it checked and what is missing. For research it still opens and reads the first website when a network is present.
 
-A 2 GB offline model is not inside this APK. Say load offline model to hear whether a model file is on the phone. Without that file, local thinking uses stored notes, lists, habits, and plans.
+The warm voice is unchanged. The Grok key box is still on the Watson screen. No key is built in. The model name is still grok-4.7.
 
 ## Limits
 
-This build was not tested on your phone. Chess replay is bookkeeping plus local judgment, not a full chess engine. YouTube comments and a live 2 GB model are only partly done. Older phone-control commands from earlier versions are still present, but the new reading path does not tap.
+This build was not tested on your phone. Local thinking uses stored events, notes, lists, readings, and plans. It is not a large on-device language model.
 
 Copy the APK to the Pixel, open it, allow the install, allow the microphone, and turn on Watson navigator if you still want the older accessibility actions.

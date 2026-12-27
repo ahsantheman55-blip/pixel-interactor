@@ -139,6 +139,17 @@ class CommandParserTest {
         val decoded = StoreCodec.decode(encoded)
         assertEquals("LearnCpp", decoded.items.first().title)
         assertEquals("a video", decoded.unsavedLike?.title)
+        val eventDecoded = StoreCodec.decode(
+            StoreCodec.encode(
+                StoreState(
+                    events = listOf(
+                        uk.pixelinteractor.app.store.AppEvent("2026-12-27", "launch", "Watson opened from the launcher")
+                    )
+                )
+            )
+        )
+        assertEquals("launch", eventDecoded.events.first().kind)
+        assertTrue(eventDecoded.events.first().text.contains("launcher"))
         val planEncoded = StoreCodec.encode(
             StoreState(
                 dayPlan = DayPlan(
@@ -228,6 +239,14 @@ class CommandParserTest {
         val answer = OfflineReasoner.converse(planState, "2026-12-27", "where does the pottery work stand")
         assertTrue(answer.contains("held plan") || answer.contains("pottery") || answer.contains("local answer") || answer.contains("no stored"))
         assertTrue(!answer.contains("I am using local reasoning"))
+        assertTrue(answer.contains("event log"))
+        assertTrue(answer.contains("journal"))
+        assertTrue(answer.contains("answer") || answer.contains("still need") || answer.contains("Next") || answer.contains("held plan"))
+        val emptyThink = OfflineReasoner.think(StoreState(), "2026-12-27", "pottery", "No Grok key is stored, so I cannot ring Grok.")
+        assertTrue(emptyThink.contains("No Grok key"))
+        assertTrue(emptyThink.contains("no deliberate journal"))
+        assertTrue(!emptyThink.contains("I still need no"))
+        assertTrue(emptyThink.contains("look up a first website"))
         val journalState = StoreState(
             journal = listOf(
                 uk.pixelinteractor.app.store.JournalEntry("2026-12-27", "heard", "find the first website"),
@@ -235,6 +254,10 @@ class CommandParserTest {
                 uk.pixelinteractor.app.store.JournalEntry("2026-12-27", "note", "pottery notes")
             )
         )
+        val heardThink = OfflineReasoner.think(journalState, "2026-12-27", "pottery", "No Grok key is stored, so I cannot ring Grok.")
+        assertTrue(heardThink.contains("pottery notes"))
+        assertTrue(!heardThink.contains("find the first website"))
+        assertTrue(!heardThink.contains("com.android.chrome"))
         val spokenJournal = uk.pixelinteractor.app.research.JournalSpeak.speak(journalState, "2026-12-27")
         assertTrue(spokenJournal.contains("pottery notes"))
         assertTrue(!spokenJournal.contains("com.android.chrome"))

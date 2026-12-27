@@ -47,6 +47,11 @@ class MainActivity : AppCompatActivity() {
         grokKey = findViewById(R.id.grokKey)
         haptics = Haptics(this)
         store = WatsonStore(this)
+        val launchedFrom = callingPackage
+            ?: referrer?.host
+            ?: intent?.action
+            ?: "the launcher"
+        store.recordEvent("launch", "Watson opened from $launchedFrom")
         tts = BritishTts(this) { maybeListen() }
         lateinit var phaseTwo: PhaseTwo
         navigator = Navigator(
@@ -96,6 +101,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.saveGrokKey).setOnClickListener {
             store.setGrokKey(grokKey.text?.toString().orEmpty())
+            store.recordEvent("setting", if (store.hasGrokKey()) "Grok key saved" else "Grok key cleared")
             grokKey.setText("")
             val message = if (store.hasGrokKey()) {
                 "Grok key saved on this phone. Watson still works without using it."
@@ -140,6 +146,7 @@ class MainActivity : AppCompatActivity() {
             }
             WatsonAccessibilityService.instance?.onAppChanged = { pkg ->
                 store.update { it.copy(lastApp = pkg) }
+                if (pkg.isNotBlank()) store.recordEvent("navigation", pkg)
             }
         }
     }
@@ -215,6 +222,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             speakFromPhaseTwo(spoken)
             store.addTrail(url)
+            store.recordEvent("navigation", url)
         } catch (_: Exception) {
             speakFromPhaseTwo("I could not open that address.")
         }

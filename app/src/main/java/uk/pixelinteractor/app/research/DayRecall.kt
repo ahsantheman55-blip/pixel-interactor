@@ -60,7 +60,12 @@ object DayRecall {
             bits += "Current research: ${session.criteria}. ${session.items.getOrNull(session.index)?.title.orEmpty()}."
         }
         if (state.lists.isNotEmpty()) bits += "Saved lists: ${state.lists.takeLast(6).joinToString("; ") { it.title }}."
-        val notes = state.notes.filter { it.day in days }.takeLast(8)
+        val notes = state.notes.filter {
+            it.day in days &&
+                !it.text.startsWith("Guess:") &&
+                !it.text.startsWith("Deeper guess") &&
+                !it.text.startsWith("Reading answer:")
+        }.takeLast(8)
         if (notes.isNotEmpty()) bits += "Notes: ${notes.joinToString(" ") { it.text }}."
         if (state.downloads.isNotEmpty()) bits += "Downloads: ${state.downloads.takeLast(4).joinToString("; ") { it.title }}."
         if (state.lastPlace.isNotBlank()) bits += "Last place: ${state.lastPlace}."

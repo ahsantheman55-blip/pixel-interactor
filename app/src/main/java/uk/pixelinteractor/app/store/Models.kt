@@ -98,6 +98,13 @@ data class SpokenTurn(
     val at: Long = System.currentTimeMillis()
 )
 
+data class AppEvent(
+    val day: String,
+    val kind: String,
+    val text: String,
+    val at: Long = System.currentTimeMillis()
+)
+
 data class YoutubeRef(
     val id: String,
     val title: String,

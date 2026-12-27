@@ -85,6 +85,7 @@ class PhaseTwo(
         return when (command.kind) {
             ParsedCommand.Kind.ACROBAT -> {
                 store.update { it.copy(acrobat = true) }
+                store.recordEvent("setting", "acrobat mode on")
                 say("Acrobat mode. TalkBack can stay on. I will move focus in long jumps, high jumps, backwards moves, and somersaults. I will not take over touch, and I will not switch TalkBack off.")
                 true
             }
@@ -211,19 +212,27 @@ class PhaseTwo(
                 true
             }
             ParsedCommand.Kind.NEXT_VOICE -> {
-                say(tts.nextVoice())
+                val spoken = tts.nextVoice()
+                store.recordEvent("setting", spoken)
+                say(spoken)
                 true
             }
             ParsedCommand.Kind.CHOOSE_VOICE -> {
-                say(tts.chooseVoice(command.argument))
+                val spoken = tts.chooseVoice(command.argument)
+                store.recordEvent("setting", spoken)
+                say(spoken)
                 true
             }
             ParsedCommand.Kind.SPEECH_FASTER -> {
-                say(tts.setRate(true))
+                val spoken = tts.setRate(true)
+                store.recordEvent("setting", spoken)
+                say(spoken)
                 true
             }
             ParsedCommand.Kind.SPEECH_SLOWER -> {
-                say(tts.setRate(false))
+                val spoken = tts.setRate(false)
+                store.recordEvent("setting", spoken)
+                say(spoken)
                 true
             }
             ParsedCommand.Kind.VOLUME -> {
@@ -253,6 +262,7 @@ class PhaseTwo(
             }
             ParsedCommand.Kind.SKIP_GROK -> {
                 store.setSkipGrokToday(true)
+                store.recordEvent("setting", "don't ring Grok for the rest of today")
                 say("I will not ring Grok for the rest of today, unless you ask Grok again. I will continue from saved notes.")
                 true
             }
@@ -395,6 +405,7 @@ class PhaseTwo(
             ParsedCommand.Kind.STAY_NUDGE -> {
                 val disable = command.argument.contains("disable")
                 store.update { it.copy(stayNudge = !disable) }
+                store.recordEvent("setting", if (disable) "stay nudge off" else "stay nudge on")
                 say(if (disable) "Stay-or-go nudge is off." else "Stay-or-go nudge is on. About every half hour I may ask whether you would like to stay.")
                 true
             }
@@ -494,6 +505,7 @@ class PhaseTwo(
         if (pkg.isBlank() || pkg == context.packageName) return
         store.update { it.copy(lastApp = pkg) }
         store.recordHabit(pkg, "opened")
+        store.recordEvent("navigation", pkg)
         writeHabitGuesses()
     }
 
@@ -577,7 +589,8 @@ class PhaseTwo(
             return
         }
         if (!store.hasGrokKey() || !NetworkCheck.online(context)) {
-            say("I am using the offline fallback. ${OfflineReasoner.converse(store.snapshot(), store.today(), raw)}")
+            val why = if (!store.hasGrokKey()) "No Grok key is stored, so I cannot ring Grok." else "There is no network, so I cannot ring Grok."
+            say(OfflineReasoner.think(store.snapshot(), store.today(), raw, why))
             return
         }
         background {
@@ -596,17 +609,17 @@ class PhaseTwo(
     private fun startResearch(criteria: String, raw: String) {
         val skip = shouldSkipGrok(raw)
         if (!RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, raw, skip, force = false)) {
-            say("I will look up the first source and read it. I am not reading the journal.")
-            finishLocalResearch(criteria, "Local research.")
+            say(OfflineReasoner.think(store.snapshot(), store.today(), criteria, "You asked me not to ring Grok, so I am working from the phone."))
+            finishLocalResearch(criteria, "I will still look up the first source and read it.")
             return
         }
         if (!store.hasGrokKey()) {
-            say("No Grok key is stored, so I cannot ring Grok. I will still open the first website and read it.")
-            finishLocalResearch(criteria, "No Grok key is stored.")
+            say(OfflineReasoner.think(store.snapshot(), store.today(), criteria, "No Grok key is stored, so I cannot ring Grok."))
+            finishLocalResearch(criteria, "I will still open the first website and read it.")
             return
         }
         if (!NetworkCheck.online(context)) {
-            say("There is no network, so I cannot reach a website or ring Grok.")
+            say(OfflineReasoner.think(store.snapshot(), store.today(), criteria, "There is no network, so I cannot ring Grok or fetch a website."))
             finishLocalResearch(criteria, "No network.")
             return
         }
@@ -619,9 +632,9 @@ class PhaseTwo(
             var items = plan?.items.orEmpty()
             var sourceNote = when {
                 plan != null -> "Grok gave a nudge, and I am holding the plan. ${plan.nudge}"
-                !store.hasGrokKey() -> "No Grok key is stored. I am using the offline fallback."
-                !NetworkCheck.online(context) -> "There is no network, so I cannot ring Grok. I am using the offline fallback."
-                else -> "Grok did not return a plan. I am using the offline fallback."
+                !store.hasGrokKey() -> OfflineReasoner.think(store.snapshot(), store.today(), criteria, "No Grok key is stored, so I cannot ring Grok.")
+                !NetworkCheck.online(context) -> OfflineReasoner.think(store.snapshot(), store.today(), criteria, "There is no network, so I cannot ring Grok.")
+                else -> OfflineReasoner.think(store.snapshot(), store.today(), criteria, "Grok did not return a plan.")
             }
             if (items.isEmpty()) {
                 items = OfflineJudge.shortlist(criteria, saved, 40)
@@ -768,17 +781,18 @@ class PhaseTwo(
 
     private fun askGrok(prompt: String, force: Boolean) {
         if (!force && shouldSkipGrok(prompt)) {
-            say("You asked me not to ring Grok. I will continue from saved notes.")
-            finishLocalResearch(prompt, "Saved notes only.")
+            say(OfflineReasoner.think(store.snapshot(), store.today(), prompt, "You asked me not to ring Grok, so I am working from the phone."))
+            finishLocalResearch(prompt, "I will still look up the first source and read it.")
             return
         }
         if (!store.hasGrokKey()) {
-            say("No Grok key is stored. You can enter one later on the Watson screen. ${DayRecall.offlineAnswer(store.snapshot(), store.today(), prompt)}")
+            say(OfflineReasoner.think(store.snapshot(), store.today(), prompt, "No Grok key is stored, so I cannot ring Grok. You can enter one later on the Watson screen."))
             store.heldPlan()?.let { holdPlan(it, it.items) }
+            finishLocalResearch(prompt, "I will still open the first website and read it.")
             return
         }
         if (!NetworkCheck.online(context)) {
-            say("There is no network, so I cannot ring Grok. ${DayRecall.offlineAnswer(store.snapshot(), store.today(), prompt)}")
+            say(OfflineReasoner.think(store.snapshot(), store.today(), prompt, "There is no network, so I cannot ring Grok or fetch a website."))
             store.heldPlan()?.let { plan ->
                 holdPlan(plan, plan.items)
                 say("The held plan from ${plan.day} is still stored. ${plan.nudge}")
@@ -790,7 +804,8 @@ class PhaseTwo(
             val plan = ringGrokForPlan(prompt)
             main.post {
                 if (plan == null) {
-                    say("Grok did not return a plan. ${OfflineJudge.opinion(prompt)}")
+                    say(OfflineReasoner.think(store.snapshot(), store.today(), prompt, "Grok did not return a plan."))
+                    finishLocalResearch(prompt, "I will still open the first website and read it.")
                     return@post
                 }
                 holdPlan(plan, plan.items)
@@ -826,7 +841,7 @@ class PhaseTwo(
                         holdPlan(plan, plan.items)
                         say("${plan.nudge} I am holding the new plan for today.")
                     } else {
-                        say("Grok did not return a plan.")
+                        say(OfflineReasoner.think(store.snapshot(), store.today(), raw, "Grok did not return a plan."))
                         openDownloadsFallback()
                     }
                 }
@@ -836,7 +851,7 @@ class PhaseTwo(
                 !NetworkCheck.online(context) -> "There is no network, so I cannot ring Grok."
                 else -> "No Grok key is stored."
             }
-            say("You are in ${store.snapshot().lastPlace.ifBlank { "this research" }}. I kept the journal and position. $why ${DayRecall.offlineAnswer(store.snapshot(), store.today(), raw)}")
+            say("You are in ${store.snapshot().lastPlace.ifBlank { "this research" }}. I kept the journal and position. ${OfflineReasoner.think(store.snapshot(), store.today(), raw, why)}")
             openDownloadsFallback()
         }
     }
@@ -939,7 +954,7 @@ class PhaseTwo(
             return
         }
         if (!RequestTier.shouldRingGrok(ParsedCommand.Kind.APP_TROUBLE, "app trouble", shouldSkipGrok(""), force = false)) {
-            say("You asked me not to ring Grok. I am using the offline fallback. Strategy from the phone: ${KnownIssues.localAdvice(app, labels)} ${OfflineMind.habits(store.snapshot())}")
+            say("${OfflineReasoner.think(store.snapshot(), store.today(), "app trouble $app", "You asked me not to ring Grok, so I am working from the phone.")} Strategy from the phone: ${KnownIssues.localAdvice(app, labels)} ${OfflineMind.habits(store.snapshot())}")
             return
         }
         background {
@@ -1221,7 +1236,7 @@ class PhaseTwo(
 
     private fun retrain(raw: String) {
         if (shouldSkipGrok(raw)) {
-            say("You asked me not to use Grok. I will use your input with local reasoning. ${OfflineReasoner.converse(store.snapshot(), store.today(), raw)}")
+            say(OfflineReasoner.think(store.snapshot(), store.today(), raw, "You asked me not to use Grok, so I am working from the phone."))
             return
         }
         askGrok("Look on the internet with this user input and give a subjective judgment: $raw", force = true)

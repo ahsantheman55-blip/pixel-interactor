@@ -68,6 +68,11 @@ object StoreCodec {
         root.put("stayNudge", state.stayNudge)
         root.put("offlineModelPath", state.offlineModelPath)
         root.put("studyPrompt", state.studyPrompt)
+        root.put("events", JSONArray().also { arr ->
+            state.events.forEach {
+                arr.put(JSONObject().put("day", it.day).put("kind", it.kind).put("text", it.text).put("at", it.at))
+            }
+        })
         return root.toString()
     }
 
@@ -131,7 +136,10 @@ object StoreCodec {
             ),
             stayNudge = root.optBoolean("stayNudge", true),
             offlineModelPath = root.optString("offlineModelPath"),
-            studyPrompt = root.optString("studyPrompt").ifBlank { "What did you take from that?" }
+            studyPrompt = root.optString("studyPrompt").ifBlank { "What did you take from that?" },
+            events = root.optJSONArray("events").mapObjects {
+                AppEvent(it.optString("day"), it.optString("kind"), it.optString("text"), it.optLong("at"))
+            }
         )
     }
 
@@ -326,5 +334,6 @@ data class StoreState(
     val explore: ExploreState = ExploreState(),
     val stayNudge: Boolean = true,
     val offlineModelPath: String = "",
-    val studyPrompt: String = "What did you take from that?"
+    val studyPrompt: String = "What did you take from that?",
+    val events: List<AppEvent> = emptyList()
 )

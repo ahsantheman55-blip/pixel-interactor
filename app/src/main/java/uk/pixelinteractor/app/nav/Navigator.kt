@@ -554,6 +554,6 @@ class Navigator(
             text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
         } else text
         setStatus(spoken)
-        tts.speak(spoken.take(900))
+        tts.speak(spoken.take(1400))
     }
 }

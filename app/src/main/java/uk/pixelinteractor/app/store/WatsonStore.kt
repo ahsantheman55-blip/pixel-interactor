@@ -101,13 +101,20 @@ class WatsonStore(context: Context) {
 
     fun notesFor(day: String): List<VoiceNote> = snapshot().notes.filter { it.day == day }
 
+    fun recordEvent(kind: String, text: String) {
+        if (text.isBlank()) return
+        val event = AppEvent(today(), kind, text.take(240))
+        update { it.copy(events = (it.events + event).takeLast(400)) }
+    }
+
     fun journal(kind: String, text: String) {
         if (!JournalPolicy.deliberate(kind)) return
         val entry = JournalEntry(today(), kind, text)
         update { it.copy(journal = (it.journal + entry).takeLast(MemoryLimits.JOURNAL)) }
     }
 
-    fun journalFor(day: String): List<JournalEntry> = snapshot().journal.filter { it.day == day }
+    fun journalFor(day: String): List<JournalEntry> =
+        snapshot().journal.filter { it.day == day && JournalPolicy.deliberate(it.kind) }
 
     fun addTrail(place: String) {
         if (place.isBlank()) return
