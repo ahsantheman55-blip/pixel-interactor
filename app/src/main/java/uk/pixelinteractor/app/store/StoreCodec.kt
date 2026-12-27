@@ -73,6 +73,31 @@ object StoreCodec {
                 arr.put(JSONObject().put("day", it.day).put("kind", it.kind).put("text", it.text).put("at", it.at))
             }
         })
+        root.put("watsonMode", state.watsonMode)
+        root.put("researchPaused", state.researchPaused)
+        root.put("startPoint", state.startPoint)
+        root.put("startPackage", state.startPackage)
+        root.put("lastOpenedUrl", state.lastOpenedUrl)
+        state.pending?.let {
+            root.put("pending", JSONObject().put("kind", it.kind).put("argument", it.argument).put("url", it.url).put("title", it.title))
+        }
+        root.put("siteFeedback", JSONArray().also { arr ->
+            state.siteFeedback.forEach {
+                arr.put(JSONObject().put("title", it.title).put("url", it.url).put("liked", it.liked).put("note", it.note).put("at", it.at))
+            }
+        })
+        root.put("songList", JSONArray(state.songList))
+        root.put("filmList", JSONArray(state.filmList))
+        root.put("internalLinks", JSONArray().also { arr ->
+            state.internalLinks.forEach {
+                arr.put(JSONObject().put("title", it.title).put("url", it.url).put("note", it.note))
+            }
+        })
+        root.put("pageLinks", JSONArray().also { arr ->
+            state.pageLinks.forEach {
+                arr.put(JSONObject().put("title", it.title).put("url", it.url).put("note", it.note))
+            }
+        })
         return root.toString()
     }
 
@@ -139,6 +164,25 @@ object StoreCodec {
             studyPrompt = root.optString("studyPrompt").ifBlank { "What did you take from that?" },
             events = root.optJSONArray("events").mapObjects {
                 AppEvent(it.optString("day"), it.optString("kind"), it.optString("text"), it.optLong("at"))
+            },
+            watsonMode = root.optString("watsonMode").ifBlank { "interactive" },
+            researchPaused = root.optBoolean("researchPaused"),
+            startPoint = root.optString("startPoint"),
+            startPackage = root.optString("startPackage"),
+            lastOpenedUrl = root.optString("lastOpenedUrl"),
+            pending = root.optJSONObject("pending")?.let {
+                PendingAdvice(it.optString("kind"), it.optString("argument"), it.optString("url"), it.optString("title"))
+            },
+            siteFeedback = root.optJSONArray("siteFeedback").mapObjects {
+                SiteFeedback(it.optString("title"), it.optString("url"), it.optBoolean("liked"), it.optString("note"), it.optLong("at"))
+            },
+            songList = root.optJSONArray("songList").stringList(),
+            filmList = root.optJSONArray("filmList").stringList(),
+            internalLinks = root.optJSONArray("internalLinks").mapObjects {
+                LinkNote(it.optString("title"), it.optString("url"), it.optString("note"))
+            },
+            pageLinks = root.optJSONArray("pageLinks").mapObjects {
+                LinkNote(it.optString("title"), it.optString("url"), it.optString("note"))
             }
         )
     }
@@ -335,5 +379,16 @@ data class StoreState(
     val stayNudge: Boolean = true,
     val offlineModelPath: String = "",
     val studyPrompt: String = "What did you take from that?",
-    val events: List<AppEvent> = emptyList()
+    val events: List<AppEvent> = emptyList(),
+    val watsonMode: String = "interactive",
+    val researchPaused: Boolean = false,
+    val startPoint: String = "",
+    val startPackage: String = "",
+    val lastOpenedUrl: String = "",
+    val pending: PendingAdvice? = null,
+    val siteFeedback: List<SiteFeedback> = emptyList(),
+    val songList: List<String> = emptyList(),
+    val filmList: List<String> = emptyList(),
+    val internalLinks: List<LinkNote> = emptyList(),
+    val pageLinks: List<LinkNote> = emptyList()
 )

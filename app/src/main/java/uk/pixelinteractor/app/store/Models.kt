@@ -139,6 +139,21 @@ data class ExploreState(
     val active: Boolean = false
 )
 
+data class SiteFeedback(
+    val title: String,
+    val url: String,
+    val liked: Boolean,
+    val note: String = "",
+    val at: Long = System.currentTimeMillis()
+)
+
+data class PendingAdvice(
+    val kind: String,
+    val argument: String = "",
+    val url: String = "",
+    val title: String = ""
+)
+
 data class DayPlan(
     val day: String,
     val request: String,

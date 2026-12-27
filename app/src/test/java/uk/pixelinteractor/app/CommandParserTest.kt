@@ -120,7 +120,30 @@ class CommandParserTest {
         assertEquals(ParsedCommand.Kind.SKIP_GROK, CommandParser.parse("don't ask Grok").kind)
         assertEquals(true, RequestTier.isSimple(ParsedCommand.Kind.YOUTUBE_SEARCH, "search youtube for bach"))
         assertEquals(false, RequestTier.shouldRingGrok(ParsedCommand.Kind.YOUTUBE_SEARCH, "search youtube for bach", skip = false, force = false))
-        assertEquals(true, RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, "pottery across museums and youtube", skip = false, force = false))
+        assertEquals(false, RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, "pottery across museums and youtube", skip = false, force = false))
+        assertEquals(ParsedCommand.Kind.CONTINUOUS_MODE, CommandParser.parse("continuous mode").kind)
+        assertEquals(ParsedCommand.Kind.INTERACTIVE_MODE, CommandParser.parse("interactive mode").kind)
+        assertEquals(ParsedCommand.Kind.SMALL_BREAK, CommandParser.parse("I deserve a small break").kind)
+        assertEquals(ParsedCommand.Kind.SITE_FEEDBACK, CommandParser.parse("this website was really good").kind)
+        assertEquals(ParsedCommand.Kind.TALKBACK_BACK, CommandParser.parse("TalkBack is back on").kind)
+        assertEquals(ParsedCommand.Kind.NEW_CONTACT, CommandParser.parse("create a new contact").kind)
+        assertEquals(ParsedCommand.Kind.CONFIRM_ADVICE, CommandParser.parse("open it").kind)
+        val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(
+            "pottery",
+            listOf(
+                ShortItem("JSTOR pottery", "Scholarly archive", "https://www.jstor.org/", "academic"),
+                ShortItem("A casual video", "General clip", "https://www.youtube.com/watch?v=abcdefghijk", "youtube")
+            ),
+            emptyList()
+        )
+        assertTrue(advice.spoken.contains("compared"))
+        assertTrue(advice.spoken.contains("will not open"))
+        assertTrue(advice.spoken.contains("Grade"))
+        assertTrue(uk.pixelinteractor.app.research.SourceDirectories.all().all { it.url.startsWith("https://") })
+        assertTrue(uk.pixelinteractor.app.chess.ChessDiagram.findFen("board rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w") != null)
+        assertTrue(uk.pixelinteractor.app.nav.PhoneAdvisor.advise("open the app switcher", "This looks like Settings.", listOf("Wi-Fi")).contains("Say yes"))
+        assertTrue(uk.pixelinteractor.app.nav.ModeGate.acting(ParsedCommand.Kind.APP_SWITCHER))
+        assertTrue(uk.pixelinteractor.app.reading.DocumentReader.map("Long page", "Opening paragraph with enough words to count as a part.\nAnother paragraph with enough words to count as a part.").contains("Document map"))
         assertEquals(false, RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, "pottery don't ask grok", skip = false, force = false))
         assertEquals(true, RequestTier.shouldRingGrok(ParsedCommand.Kind.YOUTUBE_SEARCH, "ask grok to play bach", skip = false, force = true))
         assertEquals(ParsedCommand.Kind.DAY_TRACK, CommandParser.parse("day track").kind)

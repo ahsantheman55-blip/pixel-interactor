@@ -192,7 +192,10 @@ class MainActivity : AppCompatActivity() {
             text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
         } else text
         setStatus(spoken)
-        tts.speak(spoken)
+        val music = (getSystemService(AUDIO_SERVICE) as AudioManager).isMusicActive
+        val continuous = store.snapshot().watsonMode == "continuous"
+        val voiced = if (continuous && music) spoken.substringBefore(". ").ifBlank { spoken }.take(180) else spoken
+        tts.speak(voiced)
     }
 
     private fun renderShortlist(items: List<ShortItem>, visible: Boolean) {

@@ -101,6 +101,16 @@ class WatsonStore(context: Context) {
 
     fun notesFor(day: String): List<VoiceNote> = snapshot().notes.filter { it.day == day }
 
+    fun setPending(pending: PendingAdvice?) {
+        update { it.copy(pending = pending) }
+    }
+
+    fun recordFeedback(title: String, url: String, liked: Boolean, note: String) {
+        val entry = SiteFeedback(title, url, liked, note)
+        update { it.copy(siteFeedback = (it.siteFeedback + entry).takeLast(2000)) }
+        journal(if (liked) "saved" else "note", note.ifBlank { title })
+    }
+
     fun recordEvent(kind: String, text: String) {
         if (text.isBlank()) return
         val event = AppEvent(today(), kind, text.take(240))

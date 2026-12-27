@@ -54,7 +54,7 @@ class Navigator(
             say("What's the plan? TalkBack looks off, so this is sandbox mode. I will not say the word link. I did not switch TalkBack. You do that yourself.")
             handle(ParsedCommand(ParsedCommand.Kind.WHATS_THE_PLAN))
         } else {
-            say("Watson. Listening. TalkBack can stay on. Say what's the plan, or a command.")
+            say("Watson. Listening. TalkBack can stay on. Say interactive mode or continuous mode, what's the plan, or a command.")
         }
         phaseTwo?.onApp("watson opened")
     }
@@ -124,6 +124,9 @@ class Navigator(
     fun handle(command: ParsedCommand, raw: String = "") {
         refreshSandbox()
         val service = WatsonAccessibilityService.instance
+        if (phaseTwo?.intercept(command, raw, service) == true) {
+            return
+        }
         when (command.kind) {
             ParsedCommand.Kind.GO_TO_SLEEP -> {
                 awake = false
@@ -533,7 +536,7 @@ class Navigator(
     }
 
     private fun commandList(): String {
-        return "Say what's the plan, app switcher, back out, next one, skip this, stay here, read again, mark it, take me home, next page, jump forward, jump back, map the page, jump to content, fill the form, confirmed, stop dictating, please go back to the previous text box, search YouTube for, acrobat mode, save this, save this position, I'm in trouble with an app, take a note, day journal, recommend music, find a good introduction to, choose this one, save where we were, carry on with that research, ring Grok, don't ring Grok, follow the plan, recall the pottery list, where do things stand, this week, where does the pottery project stand, I'm lost, list voices, go to sleep, or wake up."
+        return "Say interactive mode, continuous mode, what's the plan, app switcher, back out, next one, skip this, stay here, read again, mark it, take me home, next page, jump forward, jump back, map the page, jump to content, fill the form, confirmed, stop dictating, please go back to the previous text box, search YouTube for, acrobat mode, save this, save this position, I'm in trouble with an app, take a note, voice memo, day journal, recommend music, find a good introduction to, I deserve a small break, resume research, this website was really good, TalkBack is back on, follow this link, document map, create a new contact, where should I tap, choose this one, save where we were, carry on with that research, ring Grok, don't ring Grok, follow the plan, recall the pottery list, where do things stand, this week, where does the pottery project stand, I'm lost, list voices, go to sleep, or wake up."
     }
 
     private fun storeAcrobat(): Boolean {
@@ -554,6 +557,13 @@ class Navigator(
             text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
         } else text
         setStatus(spoken)
-        tts.speak(spoken.take(1400))
+        val music = (context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
+        val continuous = try {
+            uk.pixelinteractor.app.store.WatsonStore(context).snapshot().watsonMode == "continuous"
+        } catch (_: Exception) {
+            false
+        }
+        val voiced = if (continuous && music) spoken.substringBefore(". ").ifBlank { spoken }.take(180) else spoken.take(1400)
+        tts.speak(voiced)
     }
 }

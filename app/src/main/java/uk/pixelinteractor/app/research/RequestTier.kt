@@ -32,12 +32,7 @@ object RequestTier {
 
     fun isComplex(kind: ParsedCommand.Kind, text: String): Boolean {
         if (isSimple(kind, text)) return false
-        if (kind == ParsedCommand.Kind.RESEARCH || kind == ParsedCommand.Kind.APP_TROUBLE ||
-            kind == ParsedCommand.Kind.LOST_REROUTE || kind == ParsedCommand.Kind.ASK_GROK
-        ) return true
-        return ResearchPhrases.looksLikeResearch(text) ||
-            text.contains("not working") ||
-            text.contains("internet")
+        return kind == ParsedCommand.Kind.ASK_GROK
     }
 
     fun shouldRingGrok(kind: ParsedCommand.Kind, text: String, skip: Boolean, force: Boolean): Boolean {

@@ -1,8 +1,10 @@
 package uk.pixelinteractor.app.nav
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.provider.ContactsContract
 import uk.pixelinteractor.app.a11y.WatsonAccessibilityService
 import uk.pixelinteractor.app.music.MusicRecommender
 import uk.pixelinteractor.app.net.NetworkCheck
@@ -18,6 +20,7 @@ import uk.pixelinteractor.app.research.OfflineReasoner
 import uk.pixelinteractor.app.research.RequestTier
 import uk.pixelinteractor.app.research.ResearchPhrases
 import uk.pixelinteractor.app.store.DayPlan
+import uk.pixelinteractor.app.store.PendingAdvice
 import uk.pixelinteractor.app.youtube.YouTubeLinks
 import uk.pixelinteractor.app.speech.BritishTts
 import uk.pixelinteractor.app.store.LinkNote
@@ -53,6 +56,45 @@ class PhaseTwo(
     private var chessRecorded = uk.pixelinteractor.app.chess.ChessBoard()
     private var awaitingStudyTopic: Boolean = false
     private var awaitingPrompt: Boolean = false
+
+    fun intercept(command: ParsedCommand, raw: String, service: WatsonAccessibilityService?): Boolean {
+        val text = raw.ifBlank { command.argument }
+        if (command.kind == ParsedCommand.Kind.CONTINUOUS_MODE || command.kind == ParsedCommand.Kind.INTERACTIVE_MODE ||
+            command.kind == ParsedCommand.Kind.SMALL_BREAK || command.kind == ParsedCommand.Kind.RESUME_AFTER_BREAK ||
+            command.kind == ParsedCommand.Kind.SITE_FEEDBACK || command.kind == ParsedCommand.Kind.READ_LINK_LIST ||
+            command.kind == ParsedCommand.Kind.FILM_LIST || command.kind == ParsedCommand.Kind.SONG_LIST ||
+            command.kind == ParsedCommand.Kind.ADD_SONG || command.kind == ParsedCommand.Kind.ADD_FILM ||
+            command.kind == ParsedCommand.Kind.SOURCE_DIRECTORY || command.kind == ParsedCommand.Kind.DOCUMENT_MAP ||
+            command.kind == ParsedCommand.Kind.SKIP_SECTION || command.kind == ParsedCommand.Kind.CHESS_DIAGRAM
+        ) {
+            return handle(command, raw, service)
+        }
+        val pending = store.snapshot().pending
+        if (pending != null && (command.kind == ParsedCommand.Kind.YES || command.kind == ParsedCommand.Kind.CONFIRM_ADVICE ||
+                text.lowercase().contains("open it") || text.lowercase() == "continue")
+        ) {
+            executePending(pending, service)
+            return true
+        }
+        if (pending != null && command.kind == ParsedCommand.Kind.NO) {
+            store.setPending(null)
+            say("Staying here. I will not act until you ask again.")
+            return true
+        }
+        if (ModeGate.isContinuous(store.snapshot().watsonMode) && ModeGate.acting(command.kind)) {
+            say("This is continuous mode. I am listening, not acting. Say interactive mode if you want me to act.")
+            return true
+        }
+        if (store.snapshot().researchPaused && command.kind == ParsedCommand.Kind.RESEARCH) {
+            say("Research is paused for your break. Say resume research when you want to return.")
+            return true
+        }
+        if (!ModeGate.isContinuous(store.snapshot().watsonMode) && needsAdvice(command.kind)) {
+            adviseThenWait(command, raw, service)
+            return true
+        }
+        return false
+    }
 
     fun handle(command: ParsedCommand, raw: String, service: WatsonAccessibilityService?): Boolean {
         if (awaitingStudyTopic) {
@@ -257,7 +299,12 @@ class PhaseTwo(
             }
             ParsedCommand.Kind.ASK_GROK -> {
                 store.setSkipGrokToday(false)
-                askGrok(command.argument.ifBlank { raw }.ifBlank { heldRequest() }, force = true)
+                if (store.hasGrokKey() && NetworkCheck.online(context)) {
+                    startGrokResearch(command.argument.ifBlank { raw }.ifBlank { heldRequest() }, raw)
+                } else {
+                    say(OfflineReasoner.think(store.snapshot(), store.today(), raw, "Grok is optional and is not available just now."))
+                    startResearch(command.argument.ifBlank { raw }.ifBlank { heldRequest() }, raw)
+                }
                 true
             }
             ParsedCommand.Kind.SKIP_GROK -> {
@@ -439,6 +486,120 @@ class PhaseTwo(
                 say("Idea collected and saved. Nothing collected is forgotten while the store has room.")
                 true
             }
+            ParsedCommand.Kind.CONTINUOUS_MODE -> {
+                store.update { it.copy(watsonMode = "continuous") }
+                store.recordEvent("setting", "continuous mode")
+                say("Continuous mode. I will listen for context, including music, and I will not act on my own. Say interactive mode when you want me to act.")
+                true
+            }
+            ParsedCommand.Kind.INTERACTIVE_MODE -> {
+                store.update { it.copy(watsonMode = "interactive") }
+                store.recordEvent("setting", "interactive mode")
+                say("Interactive mode. I will look around, compare, advise, and then wait for your word before I act.")
+                true
+            }
+            ParsedCommand.Kind.SMALL_BREAK -> {
+                store.activeSession()?.let { store.saveSession(it) }
+                store.update { it.copy(researchPaused = true) }
+                store.recordEvent("setting", "research break")
+                say("Take your small break. I kept the research place. You can play a song or two, add a song or a film to a list, then say resume research.")
+                true
+            }
+            ParsedCommand.Kind.RESUME_AFTER_BREAK -> {
+                store.update { it.copy(researchPaused = false) }
+                carryOn("")
+                true
+            }
+            ParsedCommand.Kind.SITE_FEEDBACK -> {
+                val liked = command.argument != "poor"
+                val title = currentTitle(service)
+                val url = service?.guessUrl().orEmpty().ifBlank { store.snapshot().lastOpenedUrl }
+                store.recordFeedback(title, url, liked, raw.ifBlank { title })
+                say(if (liked) "I will remember that $title was good, and I will use that later." else "I will remember that $title was not good, and I will use that later.")
+                true
+            }
+            ParsedCommand.Kind.TALKBACK_BACK -> {
+                adviseThenWait(command, raw, service)
+                true
+            }
+            ParsedCommand.Kind.FOLLOW_LINK -> {
+                adviseThenWait(command, raw, service)
+                true
+            }
+            ParsedCommand.Kind.DOCUMENT_MAP -> {
+                val state = store.snapshot()
+                say(uk.pixelinteractor.app.reading.DocumentReader.map(state.readingTitle.ifBlank { "this document" }, state.readingText))
+                true
+            }
+            ParsedCommand.Kind.SKIP_SECTION -> {
+                val state = store.snapshot()
+                val parts = uk.pixelinteractor.app.reading.DocumentReader.paragraphs(state.readingText)
+                val next = (state.readingIndex + 3).coerceAtMost((parts.size - 1).coerceAtLeast(0))
+                store.update { it.copy(readingIndex = next) }
+                say("Skipped ahead. ${parts.getOrElse(next) { "That is the end of this document." }}")
+                true
+            }
+            ParsedCommand.Kind.VOICE_MEMO -> {
+                adviseThenWait(command, raw, service)
+                true
+            }
+            ParsedCommand.Kind.NEW_CONTACT -> {
+                adviseThenWait(command, raw, service)
+                true
+            }
+            ParsedCommand.Kind.SELECT_TEXT -> {
+                adviseThenWait(command, raw, service)
+                true
+            }
+            ParsedCommand.Kind.TAP_ADVICE -> {
+                if (service == null) say(needService())
+                else say(service.tapAdvice() + " Say the name if you want me to move focus there, then I will wait for yes.")
+                true
+            }
+            ParsedCommand.Kind.READ_LINK_LIST -> {
+                val links = store.snapshot().internalLinks
+                if (links.isEmpty()) say("The internal link list is empty.")
+                else say("Internal link list, ${links.size} items. ${links.take(20).joinToString(" ") { it.title }}. Say next one if you want more later.")
+                true
+            }
+            ParsedCommand.Kind.CHESS_DIAGRAM -> {
+                scanChessDiagram(command.argument.ifBlank { raw }, service)
+                true
+            }
+            ParsedCommand.Kind.ADD_SONG -> {
+                val title = command.argument.ifBlank { currentTitle(service) }
+                store.update { it.copy(songList = (it.songList + title).distinct().takeLast(400)) }
+                say("Added $title to the song list.")
+                true
+            }
+            ParsedCommand.Kind.ADD_FILM -> {
+                val title = command.argument.ifBlank { currentTitle(service) }
+                store.update { it.copy(filmList = (it.filmList + title).distinct().takeLast(400)) }
+                say("Added $title to the film list for later free time.")
+                true
+            }
+            ParsedCommand.Kind.FILM_LIST -> {
+                val films = store.snapshot().filmList
+                if (films.isEmpty()) say("The film list is empty.")
+                else say("Films for later free time. ${films.joinToString(". ")}")
+                true
+            }
+            ParsedCommand.Kind.SONG_LIST -> {
+                val songs = store.snapshot().songList
+                if (songs.isEmpty()) say("The song list is empty.")
+                else say("Song list. ${songs.joinToString(". ")}")
+                true
+            }
+            ParsedCommand.Kind.CONFIRM_ADVICE -> {
+                val pending = store.snapshot().pending
+                if (pending == null) say("I am not waiting on an action just now.")
+                else executePending(pending, service)
+                true
+            }
+            ParsedCommand.Kind.SOURCE_DIRECTORY -> {
+                say(uk.pixelinteractor.app.research.SourceDirectories.spokenChoice(command.argument.ifBlank { "research" }) + " Ask for the internal link list if you want the stored findings.")
+                true
+            }
             else -> false
         }
     }
@@ -548,11 +709,11 @@ class PhaseTwo(
             return false
         }
         if (text.split(" ").size >= 3) {
-            if (ResearchPhrases.looksLikeResearch(text) || text.contains("website") || text.contains("study")) {
-                startResearch(text, text)
+            if (ModeGate.isContinuous(store.snapshot().watsonMode)) {
+                say(OfflineReasoner.converse(store.snapshot(), store.today(), text))
                 return true
             }
-            say(OfflineReasoner.converse(store.snapshot(), store.today(), text))
+            startResearch(text, text)
             return true
         }
         return false
@@ -607,22 +768,15 @@ class PhaseTwo(
     }
 
     private fun startResearch(criteria: String, raw: String) {
-        val skip = shouldSkipGrok(raw)
-        if (!RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, raw, skip, force = false)) {
-            say(OfflineReasoner.think(store.snapshot(), store.today(), criteria, "You asked me not to ring Grok, so I am working from the phone."))
-            finishLocalResearch(criteria, "I will still look up the first source and read it.")
+        if (ModeGate.isContinuous(store.snapshot().watsonMode)) {
+            say("This is continuous mode. I am listening, not acting. Say interactive mode if you want me to research.")
             return
         }
-        if (!store.hasGrokKey()) {
-            say(OfflineReasoner.think(store.snapshot(), store.today(), criteria, "No Grok key is stored, so I cannot ring Grok."))
-            finishLocalResearch(criteria, "I will still open the first website and read it.")
-            return
-        }
-        if (!NetworkCheck.online(context)) {
-            say(OfflineReasoner.think(store.snapshot(), store.today(), criteria, "There is no network, so I cannot ring Grok or fetch a website."))
-            finishLocalResearch(criteria, "No network.")
-            return
-        }
+        say(OfflineReasoner.think(store.snapshot(), store.today(), criteria, "I am using onboard reasoning. Grok stays optional."))
+        finishLocalResearch(criteria, "I looked around and compared sources.")
+    }
+
+    private fun startGrokResearch(criteria: String, raw: String) {
         say("I am looking up the first source. I will read it when it arrives.")
         background {
             val plan = ringGrokForPlan(
@@ -672,8 +826,9 @@ class PhaseTwo(
                 val more = if (session.items.size > spokenItems.size) " ${session.items.size - spokenItems.size} more are saved. Say next one or recall the list." else ""
                 val mode = if (sandbox()) "Sandbox mode, so this list is voice only." else "The list is at the top of the Watson screen for TalkBack."
                 val held = if (plan != null) " The plan is stored for this project. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
-                say("$sourceNote $mode $spoken$more$held The list is saved. You can recall it later by topic.")
-                openAndReadFirst(session.items, criteria)
+                val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(criteria, session.items, store.snapshot().siteFeedback)
+                store.setPending(PendingAdvice("open-research", criteria, advice.firstUrl, advice.firstTitle))
+                say("$sourceNote $mode ${advice.spoken} The list is saved. You can recall it later by topic.")
             }
         }
     }
@@ -682,40 +837,48 @@ class PhaseTwo(
         background {
             val saved = store.snapshot().items + store.snapshot().downloads
             var items = OfflineJudge.shortlist(criteria, saved, 40)
+            items = (uk.pixelinteractor.app.research.SourceDirectories.matching(criteria, 16) + items).distinctBy { it.title.lowercase() }
             if (NetworkCheck.online(context)) {
                 val search = PageFetch.searchDuckDuckGo(criteria)
                 if (search.ok) {
-                    val hits = PageFetch.parseSearchHits(search.text, 20).map {
+                    val hits = PageFetch.parseSearchHits(search.text, 40).map {
                         ShortItem(it.first, "Found on the web. Watson will read this page.", it.second, "web")
                     }
                     if (hits.isNotEmpty()) items = (hits + items).distinctBy { it.title.lowercase() }
+                }
+                val filmSearch = PageFetch.searchDuckDuckGo("$criteria documentary youtube")
+                if (filmSearch.ok) {
+                    val hits = PageFetch.parseSearchHits(filmSearch.text, 12).map {
+                        ShortItem(it.first, "YouTube finding for listening.", it.second, "youtube")
+                    }
+                    if (hits.isNotEmpty()) items = (items + hits).distinctBy { it.title.lowercase() }
                 }
             }
             if (items.none { it.url.startsWith("http") }) {
                 items = (items + uk.pixelinteractor.app.reading.ReadingCore.starterResources(criteria)).distinctBy { it.title.lowercase() }
             }
+            val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(criteria, items, store.snapshot().siteFeedback)
+            val rankedItems = advice.ranked.map { it.item }
             val session = ResearchSession(
                 id = UUID.randomUUID().toString(),
                 discipline = disciplineOf(criteria),
                 criteria = criteria,
-                items = items
+                items = rankedItems
             )
             store.saveSession(session)
-            autoSaveCurated(criteria, session.items)
+            autoSaveCurated(criteria, rankedItems)
+            store.update { it.copy(internalLinks = (it.internalLinks + rankedItems.map { item -> LinkNote(item.title, item.url, item.summary) }).distinctBy { link -> link.url.ifBlank { link.title } }.takeLast(5000)) }
             store.addTrail(criteria)
+            store.setPending(PendingAdvice("open-research", criteria, advice.firstUrl, advice.firstTitle))
             main.post {
-                showShortlist(session.items, !sandbox())
-                val spokenItems = session.items.take(10)
-                val spoken = spokenItems.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
-                val more = if (session.items.size > spokenItems.size) " ${session.items.size - spokenItems.size} more are saved." else ""
-                say("$sourceNote $spoken$more The list is saved.")
-                openAndReadFirst(session.items, criteria)
+                showShortlist(rankedItems, !sandbox())
+                say("$sourceNote ${advice.spoken} The full link list is kept until you ask for it.")
             }
         }
     }
 
     private fun openAndReadFirst(items: List<ShortItem>, topic: String) {
-        val candidates = items.filter { it.url.startsWith("http") && !it.url.contains("youtube.com/results") }
+        val candidates = items.filter { it.url.startsWith("http") }
         if (candidates.isEmpty()) {
             say("I could not find a website to read for $topic.")
             return
@@ -725,14 +888,25 @@ class PhaseTwo(
             return
         }
         background {
-            for (item in candidates.take(4)) {
-                val fetched = uk.pixelinteractor.app.reading.ReadingCore.fetchReadable(item.url)
-                if (!fetched.first || fetched.second.length < 40) continue
-                val salient = uk.pixelinteractor.app.reading.ReadingCore.salient(fetched.second, topic)
+            for (item in candidates.take(6)) {
+                val youtube = item.url.contains("youtube.com") || item.url.contains("youtu.be")
+                val html = uk.pixelinteractor.app.reading.ReadingCore.fetchHtml(item.url)
+                val fetched = if (html.first) true to PageFetch.visibleText(html.second).take(20000) else uk.pixelinteractor.app.reading.ReadingCore.fetchReadable(item.url)
+                if (!youtube && (!fetched.first || fetched.second.length < 40)) continue
+                val salient = if (fetched.first && fetched.second.length >= 40) {
+                    uk.pixelinteractor.app.reading.ReadingCore.salient(fetched.second, topic)
+                } else {
+                    "This is a YouTube source. I can open it by link. I cannot press YouTube controls."
+                }
                 store.saveReading(item.title, item.url, salient, uk.pixelinteractor.app.reading.ReadingCore.judgeMinutes(salient))
-                store.saveDownload(item.title, fetched.second.take(20000), item.url)
+                if (fetched.first) store.saveDownload(item.title, fetched.second.take(20000), item.url)
+                val links = if (html.first) PageFetch.extractLinks(html.second, item.url) else emptyList()
                 main.post {
-                    say("Reading the first website, ${item.title}. $salient")
+                    store.update { it.copy(lastOpenedUrl = item.url, startPoint = item.title, pageLinks = links.map { link -> LinkNote(link.first, link.second, "page link") }) }
+                    openUrl(item.url, "Opening ${item.title} in the browser or YouTube.")
+                    store.addNote("Opened ${item.title}. ${item.url}")
+                    val next = items.drop(1).take(3).joinToString("; ") { it.title }
+                    say("Reading the first source, ${item.title}. $salient Next choices: ${next.ifBlank { "say next one" }}.")
                 }
                 return@background
             }
@@ -1360,9 +1534,12 @@ class PhaseTwo(
     }
 
     private fun beginReading(title: String, text: String) {
-        store.update { it.copy(readingTitle = title, readingText = text, readingIndex = 0, lastPlace = title) }
+        store.update { it.copy(readingTitle = title, readingText = text, readingIndex = 0, lastPlace = title, startPoint = title) }
         val first = paragraphs(text).firstOrNull() ?: text.take(300)
-        say("Reading $title. $first Say next one to continue, or save this position.")
+        val map = if (uk.pixelinteractor.app.reading.ReadingCore.isLong(text)) {
+            " " + uk.pixelinteractor.app.reading.DocumentReader.map(title, text)
+        } else ""
+        say("Reading $title. $first$map Say next one to continue, skip this section, or save this position.")
     }
 
     private fun speakNotes(day: String, label: String) {
@@ -1394,6 +1571,168 @@ class PhaseTwo(
 
     private fun paragraphs(text: String): List<String> {
         return text.split(Regex("\\n+")).map { it.trim() }.filter { it.length > 20 }.ifEmpty { listOf(text.take(400)) }
+    }
+
+    private fun needsAdvice(kind: ParsedCommand.Kind): Boolean {
+        return kind in setOf(
+            ParsedCommand.Kind.APP_SWITCHER,
+            ParsedCommand.Kind.LAUNCH_APP,
+            ParsedCommand.Kind.LAUNCH_GEMINI,
+            ParsedCommand.Kind.LAUNCH_CHATGPT,
+            ParsedCommand.Kind.ACROBAT,
+            ParsedCommand.Kind.ACROBAT_JUMP,
+            ParsedCommand.Kind.TAP,
+            ParsedCommand.Kind.RESEARCH,
+            ParsedCommand.Kind.STUDY,
+            ParsedCommand.Kind.YOUTUBE_SEARCH,
+            ParsedCommand.Kind.YOUTUBE_LINK,
+            ParsedCommand.Kind.NEW_CONTACT,
+            ParsedCommand.Kind.SELECT_TEXT,
+            ParsedCommand.Kind.TAKE_NOTE,
+            ParsedCommand.Kind.VOICE_MEMO,
+            ParsedCommand.Kind.FOLLOW_LINK,
+            ParsedCommand.Kind.TALKBACK_BACK,
+            ParsedCommand.Kind.FILL_FORM,
+            ParsedCommand.Kind.CHOOSE_THIS
+        )
+    }
+
+    private fun adviseThenWait(command: ParsedCommand, raw: String, service: WatsonAccessibilityService?) {
+        if (command.kind == ParsedCommand.Kind.RESEARCH || command.kind == ParsedCommand.Kind.STUDY) {
+            startResearch(command.argument.ifBlank { raw }, raw)
+            return
+        }
+        val screen = service?.mapPage(sandbox()).orEmpty()
+        val options = service?.nodes()?.filter { it.clickable && it.label.isNotBlank() }?.map { it.label }?.distinct()?.take(6).orEmpty()
+        val action = when (command.kind) {
+            ParsedCommand.Kind.APP_SWITCHER -> "open the app switcher and hand back to TalkBack"
+            ParsedCommand.Kind.LAUNCH_APP -> "launch ${command.argument.ifBlank { raw }}"
+            ParsedCommand.Kind.LAUNCH_GEMINI -> "launch Gemini"
+            ParsedCommand.Kind.LAUNCH_CHATGPT -> "launch ChatGPT"
+            ParsedCommand.Kind.ACROBAT, ParsedCommand.Kind.ACROBAT_JUMP -> "move accessibility focus with an acrobat jump"
+            ParsedCommand.Kind.TAP -> "move to ${command.argument}"
+            ParsedCommand.Kind.NEW_CONTACT -> "open the new contact screen and hand back to TalkBack"
+            ParsedCommand.Kind.SELECT_TEXT -> "help you find text to select with TalkBack"
+            ParsedCommand.Kind.TAKE_NOTE -> "take a deliberate note"
+            ParsedCommand.Kind.VOICE_MEMO -> "take a voice memo"
+            ParsedCommand.Kind.FOLLOW_LINK -> "follow the link you asked for"
+            ParsedCommand.Kind.TALKBACK_BACK -> "move focus to your saved start point"
+            ParsedCommand.Kind.YOUTUBE_SEARCH, ParsedCommand.Kind.YOUTUBE_LINK -> "open YouTube by link"
+            ParsedCommand.Kind.FILL_FORM -> "fill known non-secret fields"
+            ParsedCommand.Kind.CHOOSE_THIS -> "open the current research choice"
+            else -> "do that action"
+        }
+        store.setPending(PendingAdvice(command.kind.name, command.argument.ifBlank { raw }, "", action))
+        say(PhoneAdvisor.advise(action, screen, options))
+    }
+
+    private fun executePending(pending: PendingAdvice, service: WatsonAccessibilityService?) {
+        store.setPending(null)
+        when (pending.kind) {
+            "open-research" -> {
+                val session = store.activeSession()
+                if (session != null) openAndReadFirst(session.items, pending.argument)
+                else say("I have no research choice ready to open.")
+            }
+            ParsedCommand.Kind.APP_SWITCHER.name -> {
+                if (service == null) say(needService())
+                else if (service.openRecents()) say("App switcher. TalkBack can take it from here.")
+                else say("Android refused the app switcher action.")
+            }
+            ParsedCommand.Kind.LAUNCH_APP.name -> say(AppLaunch.launchByName(context, pending.argument) + " TalkBack can take it from here.")
+            ParsedCommand.Kind.LAUNCH_GEMINI.name -> say(AppLaunch.launchByName(context, "gemini") + " TalkBack can take it from here.")
+            ParsedCommand.Kind.LAUNCH_CHATGPT.name -> say(AppLaunch.launchByName(context, "chatgpt") + " TalkBack can take it from here.")
+            ParsedCommand.Kind.ACROBAT.name -> {
+                store.update { it.copy(acrobat = true) }
+                say("Acrobat mode. TalkBack can stay on. I will not switch TalkBack off.")
+            }
+            ParsedCommand.Kind.ACROBAT_JUMP.name -> {
+                if (service == null) say(needService())
+                else say(service.acrobatJump(pending.argument, sandbox()) + " TalkBack can take it from here.")
+            }
+            ParsedCommand.Kind.TAP.name -> {
+                if (service == null) say(needService())
+                else say(service.tapNamed(pending.argument, sandbox()) + " TalkBack can take it from here.")
+            }
+            ParsedCommand.Kind.NEW_CONTACT.name -> openNewContact(service)
+            ParsedCommand.Kind.SELECT_TEXT.name -> {
+                if (service == null) say(needService())
+                else say(service.selectAdvice(pending.argument))
+            }
+            ParsedCommand.Kind.TAKE_NOTE.name -> {
+                if (pending.argument.isNotBlank() && pending.argument != "take a note") {
+                    store.addNote(pending.argument)
+                    say("Note saved.")
+                } else {
+                    noteCapture = true
+                    say("Taking a note. Speak, then say stop dictating.")
+                }
+            }
+            ParsedCommand.Kind.VOICE_MEMO.name -> {
+                noteCapture = true
+                store.journal("memo", "Voice memo started")
+                say("Voice memo. Speak, then say stop dictating.")
+            }
+            ParsedCommand.Kind.FOLLOW_LINK.name -> followStoredLink(pending.argument)
+            ParsedCommand.Kind.TALKBACK_BACK.name -> {
+                val point = store.snapshot().startPoint
+                if (service == null) say(needService())
+                else say(service.focusStart(point))
+            }
+            ParsedCommand.Kind.YOUTUBE_SEARCH.name -> openUrl(YouTubeLinks.searchUrl(pending.argument), "Opening a YouTube search by link.")
+            ParsedCommand.Kind.YOUTUBE_LINK.name -> openUrl(pending.argument, "Opening that YouTube link.")
+            ParsedCommand.Kind.FILL_FORM.name -> say("Say fill the form again if you still want me to fill known fields. I will not fill passwords.")
+            ParsedCommand.Kind.CHOOSE_THIS.name -> chooseCurrent()
+            else -> say("I could not carry out that waiting action.")
+        }
+    }
+
+    private fun openNewContact(service: WatsonAccessibilityService?) {
+        try {
+            val intent = Intent(Intent.ACTION_INSERT).setType(ContactsContract.Contacts.CONTENT_TYPE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            store.update { it.copy(startPoint = "new contact", startPackage = "contacts") }
+            main.postDelayed({
+                val focused = WatsonAccessibilityService.instance?.focusStart("name")
+                    ?: "The contact screen should be open."
+                say("$focused TalkBack can take it from here. I will not switch TalkBack off.")
+            }, 1600)
+        } catch (_: Exception) {
+            say("I could not open the new contact screen.")
+        }
+    }
+
+    private fun followStoredLink(argument: String) {
+        val links = store.snapshot().pageLinks
+        val hit = links.firstOrNull { argument.isBlank() || it.title.contains(argument, true) } ?: links.firstOrNull()
+        if (hit == null || hit.url.isBlank()) say("I have no page link ready to follow. Open a website first, then say follow this link.")
+        else {
+            openUrl(hit.url, "Following ${hit.title}.")
+            store.update { it.copy(lastOpenedUrl = hit.url, startPoint = hit.title) }
+        }
+    }
+
+    private fun scanChessDiagram(raw: String, service: WatsonAccessibilityService?) {
+        background {
+            val url = Regex("""https?://\S+""").find(raw)?.value
+                ?: store.snapshot().lastOpenedUrl.ifBlank { service?.guessUrl().orEmpty() }
+            val pageText = when {
+                url.startsWith("http") && NetworkCheck.online(context) -> {
+                    val html = uk.pixelinteractor.app.reading.ReadingCore.fetchHtml(url)
+                    if (html.first) html.second else service?.visibleText().orEmpty()
+                }
+                else -> service?.visibleText().orEmpty()
+            }
+            val fen = uk.pixelinteractor.app.chess.ChessDiagram.findFen(pageText)
+            main.post {
+                if (fen == null) {
+                    say("I scanned the website text for a chessboard diagram. I did not find a FEN diagram. I do not read chessboards from photos.")
+                } else {
+                    val commentary = !raw.contains("without commentary")
+                    say(uk.pixelinteractor.app.chess.ChessDiagram.walk(fen, commentary))
+                }
+            }
+        }
     }
 
     private fun background(block: () -> Unit) {

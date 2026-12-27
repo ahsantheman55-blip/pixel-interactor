@@ -381,6 +381,40 @@ class WatsonAccessibilityService : AccessibilityService() {
         return if (focused || match.editable) label else null
     }
 
+    fun focusStart(label: String): String {
+        val match = if (label.isBlank()) {
+            nodes().firstOrNull { it.heading && it.label.isNotBlank() } ?: nodes().firstOrNull { it.label.isNotBlank() }
+        } else {
+            NodeWalker.bestMatch(nodes(), label) { it.label.isNotBlank() }
+                ?: nodes().firstOrNull { it.label.contains(label, true) }
+        } ?: return "I cannot find the saved start point on this screen."
+        match.node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        match.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        return "Moved focus to ${match.label.ifBlank { "the saved start point" }}. TalkBack can take it from here."
+    }
+
+    fun selectAdvice(topic: String): String {
+        val fields = nodes().filter { it.editable && !it.password }
+        val hits = nodes().filter { topic.isBlank() || it.label.contains(topic, true) }.map { it.label }.filter { it.isNotBlank() }.distinct().take(6)
+        val fieldBit = if (fields.isEmpty()) "I can see no text box." else "Text boxes: ${fields.joinToString("; ") { it.label.ifBlank { "unlabelled" } }}."
+        val hitBit = if (hits.isEmpty()) "I cannot see that text on this screen." else "I can see: ${hits.joinToString("; ")}."
+        return "$fieldBit $hitBit To select, move TalkBack to the text, then use TalkBack's selection. I will not switch TalkBack off."
+    }
+
+    fun tapAdvice(): String {
+        val height = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val controls = nodes().filter { it.clickable && it.label.isNotBlank() }.take(8).map { node ->
+            val band = when {
+                node.bounds.centerY() < height / 3 -> "top"
+                node.bounds.centerY() < height * 2 / 3 -> "middle"
+                else -> "bottom"
+            }
+            "${node.label} at the $band"
+        }
+        if (controls.isEmpty()) return "I cannot see labelled places to tap."
+        return "Places you could tap: ${controls.joinToString("; ")}."
+    }
+
     fun focusNamedBox(name: String): String? {
         val match = NodeWalker.bestMatch(nodes(), name) { it.editable } ?: return null
         match.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)

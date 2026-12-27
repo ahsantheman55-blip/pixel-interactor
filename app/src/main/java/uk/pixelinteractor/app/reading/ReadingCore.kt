@@ -32,6 +32,12 @@ object ReadingCore {
         return true to PageFetch.visibleText(fetched.text).take(20000)
     }
 
+    fun fetchHtml(url: String): Pair<Boolean, String> {
+        val fetched = PageFetch.get(url)
+        if (!fetched.ok) return false to fetched.error
+        return true to fetched.text
+    }
+
     fun stocktake(topic: String, consulted: Int, read: Int, youtube: Int): String {
         return "Stocktaking for $topic. Consulted $consulted sources. Read $read items. YouTube references stored: $youtube. Nothing in this catalogue is dropped to make room for a short list."
     }

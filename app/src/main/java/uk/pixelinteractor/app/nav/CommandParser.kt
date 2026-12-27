@@ -112,6 +112,27 @@ data class ParsedCommand(
         CHESS,
         LOAD_MODEL,
         COLLECT_IDEAS,
+        CONTINUOUS_MODE,
+        INTERACTIVE_MODE,
+        SMALL_BREAK,
+        RESUME_AFTER_BREAK,
+        SITE_FEEDBACK,
+        TALKBACK_BACK,
+        FOLLOW_LINK,
+        DOCUMENT_MAP,
+        SKIP_SECTION,
+        VOICE_MEMO,
+        NEW_CONTACT,
+        SELECT_TEXT,
+        TAP_ADVICE,
+        READ_LINK_LIST,
+        CHESS_DIAGRAM,
+        ADD_SONG,
+        ADD_FILM,
+        FILM_LIST,
+        SONG_LIST,
+        CONFIRM_ADVICE,
+        SOURCE_DIRECTORY,
         UNKNOWN
     }
 }
@@ -303,6 +324,47 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.COLLECT_IDEAS)
             "chess", "test games", "find test games" ->
                 return ParsedCommand(ParsedCommand.Kind.CHESS)
+            "continuous mode", "continuous" -> return ParsedCommand(ParsedCommand.Kind.CONTINUOUS_MODE)
+            "interactive mode", "interactive" -> return ParsedCommand(ParsedCommand.Kind.INTERACTIVE_MODE)
+            "i deserve a small break", "small break", "take a break", "i need a break" ->
+                return ParsedCommand(ParsedCommand.Kind.SMALL_BREAK)
+            "resume research", "back to research", "carry on with the research" ->
+                return ParsedCommand(ParsedCommand.Kind.RESUME_AFTER_BREAK)
+            "this website was really good", "this site was good", "this website was good",
+            "this site was really good" ->
+                return ParsedCommand(ParsedCommand.Kind.SITE_FEEDBACK, "good")
+            "this website was poor", "this site was poor", "this website was not good",
+            "this site was not good" ->
+                return ParsedCommand(ParsedCommand.Kind.SITE_FEEDBACK, "poor")
+            "talkback is back on", "talkback is on again", "talkback is back" ->
+                return ParsedCommand(ParsedCommand.Kind.TALKBACK_BACK)
+            "follow this link", "follow the link", "open this link" ->
+                return ParsedCommand(ParsedCommand.Kind.FOLLOW_LINK)
+            "document map", "map the document", "map this document" ->
+                return ParsedCommand(ParsedCommand.Kind.DOCUMENT_MAP)
+            "skip this section", "skip ahead", "skip the section" ->
+                return ParsedCommand(ParsedCommand.Kind.SKIP_SECTION)
+            "voice memo", "take a voice memo", "record a voice memo" ->
+                return ParsedCommand(ParsedCommand.Kind.VOICE_MEMO)
+            "create a new contact", "new contact", "take me to creating a new contact",
+            "creating a new contact" ->
+                return ParsedCommand(ParsedCommand.Kind.NEW_CONTACT)
+            "help me select text", "select this text", "help selecting text" ->
+                return ParsedCommand(ParsedCommand.Kind.SELECT_TEXT)
+            "where should i tap", "where do i tap", "advice on where to tap" ->
+                return ParsedCommand(ParsedCommand.Kind.TAP_ADVICE)
+            "read the link list", "the internal list", "show the links", "read the internal list" ->
+                return ParsedCommand(ParsedCommand.Kind.READ_LINK_LIST)
+            "scan the chessboard", "chessboard diagram", "walk the diagram", "scan the chess board" ->
+                return ParsedCommand(ParsedCommand.Kind.CHESS_DIAGRAM)
+            "film list", "my film list", "films for later" ->
+                return ParsedCommand(ParsedCommand.Kind.FILM_LIST)
+            "song list", "my song list" ->
+                return ParsedCommand(ParsedCommand.Kind.SONG_LIST)
+            "open it", "go ahead", "open the first one", "continue with that" ->
+                return ParsedCommand(ParsedCommand.Kind.CONFIRM_ADVICE)
+            "academic directory", "youtube directory", "source directory", "source directories" ->
+                return ParsedCommand(ParsedCommand.Kind.SOURCE_DIRECTORY, text)
             "where was i", "where was I" -> return ParsedCommand(ParsedCommand.Kind.WHERE_WAS_I)
             "research trail", "where have we been" ->
                 return ParsedCommand(ParsedCommand.Kind.RESEARCH_TRAIL)
@@ -326,6 +388,15 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.READ_LISTS)
         }
 
+        if (text.startsWith("add this song") || text.startsWith("add song ")) {
+            return ParsedCommand(ParsedCommand.Kind.ADD_SONG, text.substringAfter("song").trim())
+        }
+        if (text.startsWith("add this film") || text.startsWith("add film ") || text.startsWith("add this movie")) {
+            return ParsedCommand(ParsedCommand.Kind.ADD_FILM, text.substringAfter("film").substringAfter("movie").trim())
+        }
+        if (text.startsWith("follow this link ") || text.startsWith("follow the link ")) {
+            return ParsedCommand(ParsedCommand.Kind.FOLLOW_LINK, text.substringAfter("link ").trim())
+        }
         if (text.startsWith("home page ")) {
             return ParsedCommand(ParsedCommand.Kind.HOME_PAGE, text.removePrefix("home page ").trim())
         }

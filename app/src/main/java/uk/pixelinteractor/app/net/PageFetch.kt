@@ -44,6 +44,28 @@ object PageFetch {
             .trim()
     }
 
+    fun extractLinks(html: String, baseUrl: String, limit: Int = 40): List<Pair<String, String>> {
+        val hits = mutableListOf<Pair<String, String>>()
+        val pattern = Regex("""<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)</a>""", RegexOption.IGNORE_CASE)
+        for (match in pattern.findAll(html)) {
+            val href = resolve(baseUrl, match.groupValues[1].replace("&amp;", "&"))
+            val title = visibleText(match.groupValues[2]).ifBlank { href }
+            if (href.startsWith("http") && title.length > 2) hits += title to href
+            if (hits.size >= limit) break
+        }
+        return hits.distinctBy { it.second }
+    }
+
+    private fun resolve(baseUrl: String, href: String): String {
+        if (href.startsWith("http")) return href
+        if (href.startsWith("//")) return "https:$href"
+        return try {
+            URL(URL(baseUrl), href).toString()
+        } catch (_: Exception) {
+            href
+        }
+    }
+
     fun searchDuckDuckGo(query: String): Result {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
         return get("https://html.duckduckgo.com/html/?q=$encoded")
