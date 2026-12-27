@@ -33,6 +33,16 @@ object StoreCodec {
         root.put("skipGrokDay", state.skipGrokDay)
         state.dayPlan?.let { root.put("dayPlan", dayPlanJson(it)) }
         root.put("plans", JSONArray().also { arr -> state.plans.forEach { arr.put(dayPlanJson(it)) } })
+        root.put("enjoyments", JSONArray().also { arr ->
+            state.enjoyments.forEach {
+                arr.put(JSONObject().put("day", it.day).put("title", it.title).put("liked", it.liked).put("kind", it.kind).put("at", it.at))
+            }
+        })
+        root.put("habits", JSONArray().also { arr ->
+            state.habits.forEach {
+                arr.put(JSONObject().put("name", it.name).put("count", it.count).put("lastDay", it.lastDay).put("lastAction", it.lastAction))
+            }
+        })
         return root.toString()
     }
 
@@ -69,7 +79,13 @@ object StoreCodec {
             skipGrokToday = root.optBoolean("skipGrokToday"),
             skipGrokDay = root.optString("skipGrokDay"),
             dayPlan = root.optJSONObject("dayPlan")?.let { dayPlanFrom(it) },
-            plans = root.optJSONArray("plans").mapObjects { dayPlanFrom(it) }
+            plans = root.optJSONArray("plans").mapObjects { dayPlanFrom(it) },
+            enjoyments = root.optJSONArray("enjoyments").mapObjects {
+                Enjoyment(it.optString("day"), it.optString("title"), it.optBoolean("liked"), it.optString("kind").ifBlank { "activity" }, it.optLong("at"))
+            },
+            habits = root.optJSONArray("habits").mapObjects {
+                AppHabit(it.optString("name"), it.optInt("count"), it.optString("lastDay"), it.optString("lastAction"))
+            }
         )
     }
 
@@ -255,5 +271,7 @@ data class StoreState(
     val skipGrokToday: Boolean = false,
     val skipGrokDay: String = "",
     val dayPlan: DayPlan? = null,
-    val plans: List<DayPlan> = emptyList()
+    val plans: List<DayPlan> = emptyList(),
+    val enjoyments: List<Enjoyment> = emptyList(),
+    val habits: List<AppHabit> = emptyList()
 )

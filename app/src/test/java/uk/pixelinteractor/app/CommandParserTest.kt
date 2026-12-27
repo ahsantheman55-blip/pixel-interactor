@@ -12,6 +12,8 @@ import uk.pixelinteractor.app.research.GrokClient
 import uk.pixelinteractor.app.research.GrokGate
 import uk.pixelinteractor.app.research.GrokPlanParser
 import uk.pixelinteractor.app.research.OfflineJudge
+import uk.pixelinteractor.app.research.OfflineMind
+import uk.pixelinteractor.app.research.RequestTier
 import uk.pixelinteractor.app.research.ResearchPhrases
 import uk.pixelinteractor.app.store.DayPlan
 import uk.pixelinteractor.app.store.LinkNote
@@ -105,6 +107,19 @@ class CommandParserTest {
         assertEquals(ParsedCommand.Kind.RECALL_WEEK, CommandParser.parse("this week").kind)
         assertEquals(ParsedCommand.Kind.RECALL_PROJECT, CommandParser.parse("where does the pottery project stand").kind)
         assertEquals(true, ResearchPhrases.looksLikeResearch("curate a list of varied resources on pottery"))
+        assertEquals(ParsedCommand.Kind.MUSIC_RECOMMEND, CommandParser.parse("play a song").kind)
+        assertEquals(ParsedCommand.Kind.SHUFFLE_PLAYLIST, CommandParser.parse("shuffle a playlist").kind)
+        assertEquals(ParsedCommand.Kind.VOLUME, CommandParser.parse("raise volume").kind)
+        assertEquals(ParsedCommand.Kind.ASK_GROK, CommandParser.parse("ask grok to play a song").kind)
+        assertEquals(ParsedCommand.Kind.SKIP_GROK, CommandParser.parse("don't ask Grok").kind)
+        assertEquals(true, RequestTier.isSimple(ParsedCommand.Kind.YOUTUBE_SEARCH, "search youtube for bach"))
+        assertEquals(false, RequestTier.shouldRingGrok(ParsedCommand.Kind.YOUTUBE_SEARCH, "search youtube for bach", skip = false, force = false))
+        assertEquals(true, RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, "pottery across museums and youtube", skip = false, force = false))
+        assertEquals(false, RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, "pottery don't ask grok", skip = false, force = false))
+        assertEquals(true, RequestTier.shouldRingGrok(ParsedCommand.Kind.YOUTUBE_SEARCH, "ask grok to play bach", skip = false, force = true))
+        assertEquals(ParsedCommand.Kind.DAY_TRACK, CommandParser.parse("day track").kind)
+        assertEquals(ParsedCommand.Kind.HABITS, CommandParser.parse("phone habits").kind)
+        assertEquals(ParsedCommand.Kind.LOCAL_RECOMMEND, CommandParser.parse("recommend something").kind)
     }
 
     @Test
@@ -178,6 +193,15 @@ class CommandParserTest {
         assertTrue(DayRecall.offlineAnswer(memory, "2026-12-27", "pottery").contains("offline fallback"))
         assertEquals(80, MemoryLimits.LISTS)
         assertEquals(400, MemoryLimits.TURNS)
+        val mind = StoreState(
+            enjoyments = listOf(uk.pixelinteractor.app.store.Enjoyment("2026-12-27", "Bach", true)),
+            habits = listOf(uk.pixelinteractor.app.store.AppHabit("youtube", 6, "2026-12-27", "search")),
+            lastApp = "youtube"
+        )
+        assertTrue(OfflineMind.enjoyment(mind).contains("Bach"))
+        assertTrue(OfflineMind.habits(mind).contains("youtube"))
+        assertTrue(OfflineMind.recommend(mind).contains("Local recommendation"))
+        assertTrue(OfflineMind.dayTrack(mind, "2026-12-27").contains("Day track"))
         val list = OfflineJudge.shortlist(
             "accessible introduction to C++",
             decoded.items,

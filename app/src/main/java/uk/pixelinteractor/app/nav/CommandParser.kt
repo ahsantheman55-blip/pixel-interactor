@@ -92,6 +92,12 @@ data class ParsedCommand(
         RECALL_DAY,
         RECALL_WEEK,
         RECALL_PROJECT,
+        SHUFFLE_PLAYLIST,
+        DISLIKE_THIS,
+        DAY_TRACK,
+        ENJOYMENT,
+        LOCAL_RECOMMEND,
+        HABITS,
         UNKNOWN
     }
 }
@@ -238,6 +244,21 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.LOST_REROUTE)
             "i like this", "i like that", "this is good" ->
                 return ParsedCommand(ParsedCommand.Kind.LIKE_THIS)
+            "i dont like this", "i don't like this", "i do not like this",
+            "i did not enjoy this", "i didn't enjoy this" ->
+                return ParsedCommand(ParsedCommand.Kind.DISLIKE_THIS)
+            "shuffle a playlist", "shuffle playlist", "shuffle the playlist" ->
+                return ParsedCommand(ParsedCommand.Kind.SHUFFLE_PLAYLIST)
+            "play a song", "play song" ->
+                return ParsedCommand(ParsedCommand.Kind.MUSIC_RECOMMEND)
+            "day track", "track the day", "what happened today" ->
+                return ParsedCommand(ParsedCommand.Kind.DAY_TRACK)
+            "what did i enjoy", "what did i not enjoy", "enjoyed and not enjoyed" ->
+                return ParsedCommand(ParsedCommand.Kind.ENJOYMENT)
+            "recommend something", "local recommendation", "what do you recommend" ->
+                return ParsedCommand(ParsedCommand.Kind.LOCAL_RECOMMEND)
+            "phone habits", "app habits", "why do i keep opening apps" ->
+                return ParsedCommand(ParsedCommand.Kind.HABITS)
             "where was i", "where was I" -> return ParsedCommand(ParsedCommand.Kind.WHERE_WAS_I)
             "research trail", "where have we been" ->
                 return ParsedCommand(ParsedCommand.Kind.RESEARCH_TRAIL)
@@ -280,6 +301,9 @@ object CommandParser {
         }
         if (text == "search youtube" || text == "play" || text == "open youtube") {
             return ParsedCommand(ParsedCommand.Kind.YOUTUBE_SEARCH, "")
+        }
+        if (text.startsWith("shuffle ")) {
+            return ParsedCommand(ParsedCommand.Kind.SHUFFLE_PLAYLIST, text.removePrefix("shuffle ").trim())
         }
 
         if (text.startsWith("bookmark this in ") || text.startsWith("save this in ") ||

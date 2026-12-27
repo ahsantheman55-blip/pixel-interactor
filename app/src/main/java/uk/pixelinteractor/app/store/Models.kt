@@ -76,6 +76,21 @@ data class UnsavedLike(
     val at: Long = System.currentTimeMillis()
 )
 
+data class Enjoyment(
+    val day: String,
+    val title: String,
+    val liked: Boolean,
+    val kind: String = "activity",
+    val at: Long = System.currentTimeMillis()
+)
+
+data class AppHabit(
+    val name: String,
+    val count: Int = 1,
+    val lastDay: String = "",
+    val lastAction: String = ""
+)
+
 data class SpokenTurn(
     val day: String,
     val role: String,

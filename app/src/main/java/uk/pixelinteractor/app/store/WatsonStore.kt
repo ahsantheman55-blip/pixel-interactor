@@ -146,6 +146,28 @@ class WatsonStore(context: Context) {
 
     fun markLike(title: String, url: String) {
         update { it.copy(unsavedLike = UnsavedLike(title, url)) }
+        recordEnjoyment(title, liked = true, kind = "activity")
+    }
+
+    fun recordEnjoyment(title: String, liked: Boolean, kind: String) {
+        if (title.isBlank()) return
+        val entry = Enjoyment(today(), title, liked, kind)
+        update { it.copy(enjoyments = (it.enjoyments + entry).takeLast(MemoryLimits.ENJOYMENTS)) }
+        journal(if (liked) "enjoyed" else "not-enjoyed", title)
+    }
+
+    fun recordHabit(name: String, action: String) {
+        if (name.isBlank()) return
+        update { state ->
+            val current = state.habits.firstOrNull { it.name == name }
+            val next = if (current == null) {
+                AppHabit(name, 1, today(), action)
+            } else {
+                current.copy(count = current.count + 1, lastDay = today(), lastAction = action)
+            }
+            val others = state.habits.filterNot { it.name == name }
+            state.copy(habits = (others + next).sortedByDescending { it.count }.take(MemoryLimits.HABITS))
+        }
     }
 
     fun clearLike() {
@@ -227,4 +249,6 @@ object MemoryLimits {
     const val DOWNLOADS = 30
     const val TRAIL = 40
     const val CURATED_LINKS = 20
+    const val ENJOYMENTS = 200
+    const val HABITS = 40
 }

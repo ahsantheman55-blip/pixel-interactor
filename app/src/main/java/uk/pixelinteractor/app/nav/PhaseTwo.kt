@@ -11,6 +11,8 @@ import uk.pixelinteractor.app.research.DayRecall
 import uk.pixelinteractor.app.research.GrokClient
 import uk.pixelinteractor.app.research.GrokGate
 import uk.pixelinteractor.app.research.OfflineJudge
+import uk.pixelinteractor.app.research.OfflineMind
+import uk.pixelinteractor.app.research.RequestTier
 import uk.pixelinteractor.app.store.DayPlan
 import uk.pixelinteractor.app.youtube.YouTubeLinks
 import uk.pixelinteractor.app.speech.BritishTts
@@ -257,6 +259,32 @@ class PhaseTwo(
                 say("I will remember that you like $title. If you move on without saving it, I will remind you.")
                 true
             }
+            ParsedCommand.Kind.DISLIKE_THIS -> {
+                val title = currentTitle(service)
+                store.recordEnjoyment(title, liked = false, kind = "activity")
+                say("I will remember that you did not enjoy $title.")
+                true
+            }
+            ParsedCommand.Kind.SHUFFLE_PLAYLIST -> {
+                shufflePlaylist(command.argument.ifBlank { raw })
+                true
+            }
+            ParsedCommand.Kind.DAY_TRACK -> {
+                say(OfflineMind.dayTrack(store.snapshot(), store.today()))
+                true
+            }
+            ParsedCommand.Kind.ENJOYMENT -> {
+                say(OfflineMind.enjoyment(store.snapshot()))
+                true
+            }
+            ParsedCommand.Kind.LOCAL_RECOMMEND -> {
+                say(OfflineMind.recommend(store.snapshot()))
+                true
+            }
+            ParsedCommand.Kind.HABITS -> {
+                say(OfflineMind.habits(store.snapshot()))
+                true
+            }
             ParsedCommand.Kind.WHERE_WAS_I -> {
                 val state = store.snapshot()
                 say("Last place: ${state.lastPlace.ifBlank { "not recorded yet" }}. Last app: ${state.lastApp.ifBlank { "not recorded yet" }}.")
@@ -376,13 +404,14 @@ class PhaseTwo(
         if (pkg.isBlank() || pkg == context.packageName) return
         store.update { it.copy(lastApp = pkg) }
         store.journal("app", pkg)
+        store.recordHabit(pkg, "opened")
     }
 
     private fun startResearch(criteria: String, raw: String) {
         val skip = shouldSkipGrok(raw)
-        if (skip) {
-            say("You asked me not to ring Grok. I am using the offline fallback.")
-            finishLocalResearch(criteria, DayRecall.offlineAnswer(store.snapshot(), store.today(), criteria))
+        if (!RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, raw, skip, force = false)) {
+            say("I am using the offline fallback.")
+            finishLocalResearch(criteria, DayRecall.offlineAnswer(store.snapshot(), store.today(), criteria) + " " + OfflineMind.recommend(store.snapshot()))
             return
         }
         say("I am ringing Grok for this research, unless you say don't.")
@@ -667,8 +696,8 @@ class PhaseTwo(
             say("There is no network, so I cannot research known issues online. Strategy from the phone: ${KnownIssues.localAdvice(app, labels)} $lastTrouble")
             return
         }
-        if (shouldSkipGrok("")) {
-            say("You asked me not to ring Grok. Strategy from the phone: ${KnownIssues.localAdvice(app, labels)}")
+        if (!RequestTier.shouldRingGrok(ParsedCommand.Kind.APP_TROUBLE, "app trouble", shouldSkipGrok(""), force = false)) {
+            say("You asked me not to ring Grok. I am using the offline fallback. Strategy from the phone: ${KnownIssues.localAdvice(app, labels)} ${OfflineMind.habits(store.snapshot())}")
             return
         }
         background {
@@ -717,25 +746,7 @@ class PhaseTwo(
             say("There is no network, so I cannot download that page.")
             return
         }
-        if (!shouldSkipGrok(spoken)) {
-            say("I am ringing Grok before saving this page.")
-            background {
-                val plan = ringGrokForPlan("The user wants to download or read this page: $url. Request: $raw")
-                main.post {
-                    if (plan != null) {
-                        holdPlan(plan, plan.items)
-                        say(plan.nudge)
-                    } else if (!store.hasGrokKey()) {
-                        say("No Grok key is stored. I will still save the page.")
-                    } else {
-                        say("Grok did not return a plan. I will still save the page.")
-                    }
-                    fetchAndRead(url)
-                }
-            }
-            return
-        }
-        say("Saving the page for offline reading.")
+        say("Saving the page for offline reading. This is a simple phone action, so I am not ringing Grok.")
         fetchAndRead(url)
     }
 
@@ -761,47 +772,22 @@ class PhaseTwo(
             say("Say search YouTube for, then the words. I open the search by link. I do not press YouTube buttons.")
             return
         }
-        if (shouldSkipGrok(raw)) {
-            openHeldUrl(YouTubeLinks.searchUrl(query), "Opening a YouTube search by link.")
-            return
-        }
-        say("I am ringing Grok for this YouTube search.")
-        background {
-            val plan = ringGrokForPlan("YouTube search by link only, no button pressing and no watch history: $query")
-            main.post {
-                if (plan != null) {
-                    holdPlan(plan, plan.items)
-                    say(plan.nudge)
-                } else if (!store.hasGrokKey()) {
-                    say("No Grok key is stored. I will open the YouTube search from your words.")
-                } else if (!NetworkCheck.online(context)) {
-                    say("There is no network, so I cannot ring Grok. I will open the YouTube search from your words.")
-                }
-                openHeldUrl(YouTubeLinks.searchUrl(query), "Opening a YouTube search by link.")
-            }
-        }
+        store.recordHabit("youtube", "search")
+        openHeldUrl(YouTubeLinks.searchUrl(query), "Opening a YouTube search by link. This is a simple phone action, so I am not ringing Grok.")
     }
 
     private fun youtubeLinkWithPlan(raw: String, spoken: String) {
-        if (shouldSkipGrok(spoken)) {
-            openYoutubeDirect(raw)
+        store.recordHabit("youtube", "link")
+        openYoutubeDirect(raw)
+    }
+
+    private fun shufflePlaylist(raw: String) {
+        val playlist = YouTubeLinks.playlistUrl(raw)
+        if (playlist != null) {
+            openHeldUrl(playlist, "Opening the playlist by link. I cannot press shuffle inside YouTube.")
             return
         }
-        say("I am ringing Grok before opening YouTube.")
-        background {
-            val plan = ringGrokForPlan("Open this YouTube request by link only. Do not claim watch history: $raw")
-            main.post {
-                if (plan != null) {
-                    holdPlan(plan, plan.items)
-                    say(plan.nudge)
-                } else if (!store.hasGrokKey()) {
-                    say("No Grok key is stored. I will open the link from your words.")
-                } else if (!NetworkCheck.online(context)) {
-                    say("There is no network, so I cannot ring Grok.")
-                }
-                openYoutubeDirect(raw)
-            }
-        }
+        say("I can open a playlist by link. I cannot press shuffle or other YouTube buttons, and I cannot read watch history.")
     }
 
     private fun openYoutubeDirect(raw: String) {
