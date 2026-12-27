@@ -133,6 +133,9 @@ data class ParsedCommand(
         SONG_LIST,
         CONFIRM_ADVICE,
         SOURCE_DIRECTORY,
+        LOOP_DONE,
+        MAKE_PLAN,
+        LIGHT_RESEARCH,
         UNKNOWN
     }
 }
@@ -324,7 +327,14 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.COLLECT_IDEAS)
             "chess", "test games", "find test games" ->
                 return ParsedCommand(ParsedCommand.Kind.CHESS)
-            "continuous mode", "continuous" -> return ParsedCommand(ParsedCommand.Kind.CONTINUOUS_MODE)
+            "continuous mode", "continuous", "quiet mode", "quiet" -> return ParsedCommand(ParsedCommand.Kind.CONTINUOUS_MODE)
+            "done", "that's enough", "thats enough", "end the loop", "seal the loop" ->
+                return ParsedCommand(ParsedCommand.Kind.LOOP_DONE)
+            "make a plan" -> return ParsedCommand(ParsedCommand.Kind.MAKE_PLAN)
+            "light research" -> return ParsedCommand(ParsedCommand.Kind.LIGHT_RESEARCH)
+            "deep research" -> return ParsedCommand(ParsedCommand.Kind.RESEARCH, "deep research")
+            "take a note here", "make a note here", "note here" ->
+                return ParsedCommand(ParsedCommand.Kind.TAKE_NOTE, "here")
             "interactive mode", "interactive" -> return ParsedCommand(ParsedCommand.Kind.INTERACTIVE_MODE)
             "i deserve a small break", "small break", "take a break", "i need a break" ->
                 return ParsedCommand(ParsedCommand.Kind.SMALL_BREAK)
@@ -460,9 +470,18 @@ object CommandParser {
         if (text.startsWith("recommend music ") || text.startsWith("suggest music ")) {
             return ParsedCommand(ParsedCommand.Kind.MUSIC_RECOMMEND, text.substringAfter("music ").trim())
         }
+        if (text.startsWith("take a note here ") || text.startsWith("make a note here ") || text.startsWith("note here ")) {
+            val note = text.substringAfter("here").trim()
+            return ParsedCommand(ParsedCommand.Kind.TAKE_NOTE, if (note.isBlank()) "here" else "here $note")
+        }
         if (text.startsWith("take a note ") || text.startsWith("note that ") || text.startsWith("remember this note ")) {
             val note = text.removePrefix("take a note ").removePrefix("note that ").removePrefix("remember this note ").trim()
             return ParsedCommand(ParsedCommand.Kind.TAKE_NOTE, note)
+        }
+        if (text.startsWith("make a plan ") || text.startsWith("deep research ") || text.startsWith("light research ") ||
+            text.startsWith("music search ") || text.startsWith("switch to ") && (text.contains("jazz") || text.contains("classical") || text.contains("genre") || text.contains("music"))
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
         }
         if (uk.pixelinteractor.app.research.ResearchPhrases.looksLikeListRecall(text)) {
             return ParsedCommand(ParsedCommand.Kind.RECALL_LIST, text)

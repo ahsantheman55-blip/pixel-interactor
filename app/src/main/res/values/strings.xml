@@ -8,7 +8,7 @@
     <string name="launch_chatgpt">Launch ChatGPT</string>
     <string name="open_accessibility">Open accessibility settings</string>
     <string name="listen_channel">Watson listening</string>
-    <string name="listen_notification">Watson is awake and trying to listen. Background listening is not reliable.</string>
+    <string name="listen_notification">Watson is awake and listening, including while another app is in front.</string>
     <string name="shortlist_heading">Research list</string>
     <string name="grok_key_label">Grok API key, optional. Leave blank to stay offline.</string>
     <string name="grok_key_hint">Paste a Grok API key later if you want online reasoning</string>

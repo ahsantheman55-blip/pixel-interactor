@@ -56,9 +56,51 @@ class PhaseTwo(
     private var chessRecorded = uk.pixelinteractor.app.chess.ChessBoard()
     private var awaitingStudyTopic: Boolean = false
     private var awaitingPrompt: Boolean = false
+    private var loopStage: String = ""
+    private var loopLane: String = ""
+    private var loopCategory: String = ""
+    private var loopItems: List<ShortItem> = emptyList()
+    private val loopApps = mutableListOf<String>()
+    private var chimePosted: Boolean = false
+
+    fun trackOpenApp(pkg: String) {
+        if (pkg.isBlank() || pkg == context.packageName) return
+        if (loopStage.isNotBlank() && pkg !in loopApps) loopApps += pkg
+    }
+
+    fun handleCombined(raw: String, service: WatsonAccessibilityService?): Boolean {
+        val parts = CombinedAsk.parse(raw) ?: return false
+        if (parts.note) saveNoteHere(parts.topic, service, speakNow = false)
+        if (parts.plan) {
+            store.saveDayPlan(DayPlan(store.today(), parts.topic, "Plan for ${parts.topic}.", disciplineOf(parts.topic), parts.topic))
+        }
+        if (parts.music) {
+            startMusicLoop(parts.topic.ifBlank { raw }, service)
+            return true
+        }
+        if (parts.deep || parts.light || parts.curation || parts.plan) {
+            startResearch(parts.topic.ifBlank { raw }, raw)
+            return true
+        }
+        if (parts.note) {
+            say("Note saved here, against ${currentPlace(service)}.")
+            return true
+        }
+        return false
+    }
 
     fun intercept(command: ParsedCommand, raw: String, service: WatsonAccessibilityService?): Boolean {
         val text = raw.ifBlank { command.argument }
+        if (handleCombined(text, service)) return true
+        if (command.kind == ParsedCommand.Kind.LOOP_DONE) {
+            sealLoop("You said done.")
+            return true
+        }
+        if (loopStage.isNotBlank() && command.kind != ParsedCommand.Kind.GO_TO_SLEEP &&
+            command.kind != ParsedCommand.Kind.CONTINUOUS_MODE && command.kind != ParsedCommand.Kind.INTERACTIVE_MODE
+        ) {
+            if (handleLoopSpeech(text, service)) return true
+        }
         if (command.kind == ParsedCommand.Kind.CONTINUOUS_MODE || command.kind == ParsedCommand.Kind.INTERACTIVE_MODE ||
             command.kind == ParsedCommand.Kind.SMALL_BREAK || command.kind == ParsedCommand.Kind.RESUME_AFTER_BREAK ||
             command.kind == ParsedCommand.Kind.SITE_FEEDBACK || command.kind == ParsedCommand.Kind.READ_LINK_LIST ||
@@ -112,8 +154,14 @@ class PhaseTwo(
                 noteCapture = false
                 say("Note saved.")
             } else {
-                store.addNote(raw.ifBlank { command.argument })
-                say("Noted. Continue, or say stop dictating.")
+                val spoken = raw.ifBlank { command.argument }
+                if (store.snapshot().startPoint.isNotBlank() && noteCapture) {
+                    saveNoteHere(spoken, service, speakNow = false)
+                    say("Noted here, against ${currentPlace(service)}. Continue, or say stop dictating.")
+                } else {
+                    store.addNote(spoken)
+                    say("Noted. Continue, or say stop dictating.")
+                }
             }
             return true
         }
@@ -221,13 +269,30 @@ class PhaseTwo(
                 true
             }
             ParsedCommand.Kind.TAKE_NOTE -> {
-                if (command.argument.isNotBlank()) {
+                if (command.argument == "here" || command.argument.startsWith("here ")) {
+                    val body = command.argument.removePrefix("here").trim()
+                    if (body.isBlank()) {
+                        noteCapture = true
+                        store.update { it.copy(startPoint = currentPlace(service)) }
+                        say("Taking a note here, against ${currentPlace(service)}. Speak, then say stop dictating.")
+                    } else {
+                        saveNoteHere(body, service, speakNow = true)
+                    }
+                } else if (command.argument.isNotBlank()) {
                     store.addNote(command.argument)
                     say("Note saved.")
                 } else {
                     noteCapture = true
                     say("Taking a note. Speak, then say stop dictating.")
                 }
+                true
+            }
+            ParsedCommand.Kind.MAKE_PLAN, ParsedCommand.Kind.LIGHT_RESEARCH -> {
+                startResearch(command.argument.ifBlank { raw }, raw)
+                true
+            }
+            ParsedCommand.Kind.LOOP_DONE -> {
+                sealLoop("You said done.")
                 true
             }
             ParsedCommand.Kind.READ_NOTES -> {
@@ -487,9 +552,9 @@ class PhaseTwo(
                 true
             }
             ParsedCommand.Kind.CONTINUOUS_MODE -> {
-                store.update { it.copy(watsonMode = "continuous") }
-                store.recordEvent("setting", "continuous mode")
-                say("Continuous mode. I will listen for context, including music, and I will not act on my own. Say interactive mode when you want me to act.")
+                store.update { it.copy(watsonMode = "quiet") }
+                store.recordEvent("setting", "quiet mode")
+                say("Quiet mode. I will listen for context, including music, and I will not act on my own. Say interactive mode when you want me to act.")
                 true
             }
             ParsedCommand.Kind.INTERACTIVE_MODE -> {
@@ -769,7 +834,12 @@ class PhaseTwo(
 
     private fun startResearch(criteria: String, raw: String) {
         if (ModeGate.isContinuous(store.snapshot().watsonMode)) {
-            say("This is continuous mode. I am listening, not acting. Say interactive mode if you want me to research.")
+            say("This is quiet mode. I am listening, not acting. Say interactive mode if you want me to research.")
+            return
+        }
+        val value = raw.lowercase()
+        if (value.contains("music search") || value.contains("music genre") || value.contains("switch to ")) {
+            startMusicLoop(criteria, WatsonAccessibilityService.instance)
             return
         }
         say(OfflineReasoner.think(store.snapshot(), store.today(), criteria, "I am using onboard reasoning. Grok stays optional."))
@@ -827,8 +897,9 @@ class PhaseTwo(
                 val mode = if (sandbox()) "Sandbox mode, so this list is voice only." else "The list is at the top of the Watson screen for TalkBack."
                 val held = if (plan != null) " The plan is stored for this project. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
                 val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(criteria, session.items, store.snapshot().siteFeedback)
-                store.setPending(PendingAdvice("open-research", criteria, advice.firstUrl, advice.firstTitle))
+                store.setPending(null)
                 say("$sourceNote $mode ${advice.spoken} The list is saved. You can recall it later by topic.")
+                beginLoop(session.items, criteria, WatsonAccessibilityService.instance)
             }
         }
     }
@@ -869,10 +940,11 @@ class PhaseTwo(
             autoSaveCurated(criteria, rankedItems)
             store.update { it.copy(internalLinks = (it.internalLinks + rankedItems.map { item -> LinkNote(item.title, item.url, item.summary) }).distinctBy { link -> link.url.ifBlank { link.title } }.takeLast(5000)) }
             store.addTrail(criteria)
-            store.setPending(PendingAdvice("open-research", criteria, advice.firstUrl, advice.firstTitle))
+            store.setPending(null)
             main.post {
                 showShortlist(rankedItems, !sandbox())
                 say("$sourceNote ${advice.spoken} The full link list is kept until you ask for it.")
+                beginLoop(rankedItems, criteria, service = WatsonAccessibilityService.instance)
             }
         }
     }
@@ -907,6 +979,7 @@ class PhaseTwo(
                     store.addNote("Opened ${item.title}. ${item.url}")
                     val next = items.drop(1).take(3).joinToString("; ") { it.title }
                     say("Reading the first source, ${item.title}. $salient Next choices: ${next.ifBlank { "say next one" }}.")
+                    main.postDelayed({ landAfterOpen(item) }, 1800)
                 }
                 return@background
             }
@@ -1573,6 +1646,131 @@ class PhaseTwo(
         return text.split(Regex("\\n+")).map { it.trim() }.filter { it.length > 20 }.ifEmpty { listOf(text.take(400)) }
     }
 
+    private fun currentPlace(service: WatsonAccessibilityService?): String {
+        return service?.currentPlace()
+            ?: store.snapshot().lastApp.ifBlank { store.snapshot().lastPlace.ifBlank { "this place" } }
+    }
+
+    private fun saveNoteHere(text: String, service: WatsonAccessibilityService?, speakNow: Boolean) {
+        val place = currentPlace(service)
+        store.addNote("Here, against $place: $text")
+        store.recordEvent("note", place)
+        if (speakNow) say("Note saved here, against $place.")
+    }
+
+    private fun beginLoop(items: List<ShortItem>, topic: String, service: WatsonAccessibilityService?) {
+        loopItems = items
+        loopLane = ""
+        loopCategory = topic
+        loopStage = "ask-lane"
+        loopApps.clear()
+        service?.openAppPackages()?.forEach { trackOpenApp(it) }
+        service?.foregroundPackage?.let { trackOpenApp(it) }
+        say(uk.pixelinteractor.app.research.CuratedLanes.spoken(items))
+        armChime()
+    }
+
+    private fun handleLoopSpeech(text: String, service: WatsonAccessibilityService?): Boolean {
+        val value = text.lowercase()
+        if (value.contains("done") || value.contains("that's enough") || value.contains("thats enough")) {
+            sealLoop("You said done.")
+            return true
+        }
+        if (loopStage == "ask-lane") {
+            val lane = uk.pixelinteractor.app.research.CuratedLanes.detectLane(value)
+            if (lane != null) {
+                loopLane = lane
+                loopStage = "ask-category"
+                say("Sticking with $lane. Name a rough category, and I will narrow the list and skip the rest.")
+                armChime()
+                return true
+            }
+            loopCategory = text
+            loopStage = "discuss"
+            presentPicks()
+            return true
+        }
+        if (loopStage == "ask-category") {
+            loopCategory = text
+            loopStage = "discuss"
+            presentPicks()
+            return true
+        }
+        if (loopStage == "discuss") {
+            val pick = loopItems.firstOrNull { value.contains(it.title.lowercase().take(18)) }
+                ?: if (value.contains("first") || value.contains("yes") || value.contains("that one") || value.contains("open")) loopItems.firstOrNull() else null
+            if (pick != null) {
+                landOnItem(pick)
+                return true
+            }
+            presentPicks()
+            return true
+        }
+        return false
+    }
+
+    private fun presentPicks() {
+        val narrowed = uk.pixelinteractor.app.research.CuratedLanes.narrow(loopItems, loopLane, loopCategory)
+        loopItems = narrowed.ifEmpty { loopItems }
+        val picks = loopItems.take(4)
+        say("I narrowed the list and skipped the rest. Best picks: ${picks.mapIndexed { i, item -> "${i + 1}. ${item.title}" }.joinToString(". ")}. We can discuss these. Say the one you want, or say done.")
+        armChime()
+    }
+
+    private fun landOnItem(item: ShortItem) {
+        loopStage = "landing"
+        if (item.url.startsWith("http")) {
+            openUrl(item.url, "Taking you to ${item.title}.")
+            store.update { it.copy(lastOpenedUrl = item.url, startPoint = item.title) }
+            main.postDelayed({ landAfterOpen(item) }, 1800)
+        } else {
+            beginReading(item.title, item.summary)
+            sealLoop("A key passage has been read.")
+        }
+    }
+
+    private fun landAfterOpen(item: ShortItem) {
+        val service = WatsonAccessibilityService.instance
+        val comments = service?.importantComments().orEmpty()
+        val landed = service?.landNearPlay() ?: "The screen should be open. TalkBack can take it from here."
+        say("$comments $landed")
+        sealLoop("Landed near the play control for ${item.title}.")
+    }
+
+    private fun startMusicLoop(topic: String, service: WatsonAccessibilityService?) {
+        val pieces = MusicRecommender.recommend(topic, store.snapshot().music)
+        val items = pieces.map {
+            ShortItem(it.title, "${it.composer}, ${it.mood}, ${it.era}", YouTubeLinks.searchUrl("${it.title} ${it.composer}"), "youtube")
+        }
+        say("Music genre switch. I curated ${items.size} pieces for $topic.")
+        beginLoop(items, topic, service)
+    }
+
+    private fun sealLoop(reason: String) {
+        if (loopStage.isBlank() && loopApps.isEmpty()) {
+            say("There is no open loop to seal.")
+            return
+        }
+        val apps = (loopApps + (WatsonAccessibilityService.instance?.openAppPackages().orEmpty())).distinct()
+        val appBit = if (apps.isEmpty()) "No other open apps were tracked." else "Open apps tracked: ${apps.joinToString(", ")}."
+        say("Loop sealed. $reason $appBit")
+        loopStage = ""
+        loopLane = ""
+        loopItems = emptyList()
+        loopApps.clear()
+        chimePosted = false
+    }
+
+    private fun armChime() {
+        chimePosted = true
+        main.postDelayed({
+            if (chimePosted && loopStage.isNotBlank() && loopStage != "landing") {
+                uk.pixelinteractor.app.speech.Chime.play()
+                say("I am still waiting for your answer.")
+            }
+        }, 10_000)
+    }
+
     private fun needsAdvice(kind: ParsedCommand.Kind): Boolean {
         return kind in setOf(
             ParsedCommand.Kind.APP_SWITCHER,
@@ -1631,7 +1829,7 @@ class PhaseTwo(
         when (pending.kind) {
             "open-research" -> {
                 val session = store.activeSession()
-                if (session != null) openAndReadFirst(session.items, pending.argument)
+                if (session != null) beginLoop(session.items, pending.argument, service)
                 else say("I have no research choice ready to open.")
             }
             ParsedCommand.Kind.APP_SWITCHER.name -> {
@@ -1660,7 +1858,15 @@ class PhaseTwo(
                 else say(service.selectAdvice(pending.argument))
             }
             ParsedCommand.Kind.TAKE_NOTE.name -> {
-                if (pending.argument.isNotBlank() && pending.argument != "take a note") {
+                if (pending.argument == "here" || pending.argument.startsWith("here ")) {
+                    val body = pending.argument.removePrefix("here").trim()
+                    if (body.isBlank()) {
+                        noteCapture = true
+                        say("Taking a note here, against ${currentPlace(service)}. Speak, then say stop dictating.")
+                    } else {
+                        saveNoteHere(body, service, speakNow = true)
+                    }
+                } else if (pending.argument.isNotBlank() && pending.argument != "take a note") {
                     store.addNote(pending.argument)
                     say("Note saved.")
                 } else {

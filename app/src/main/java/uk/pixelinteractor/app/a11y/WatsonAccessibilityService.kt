@@ -41,6 +41,19 @@ class WatsonAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        try {
+            val listen = Intent(this, uk.pixelinteractor.app.listen.ListenService::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(listen) else startService(listen)
+        } catch (_: Exception) {
+        }
+        uk.pixelinteractor.app.WatsonSession.ensure(this)
+        onAppChanged = { pkg ->
+            uk.pixelinteractor.app.WatsonSession.store.update { it.copy(lastApp = pkg) }
+            if (pkg.isNotBlank()) {
+                uk.pixelinteractor.app.WatsonSession.store.recordEvent("navigation", pkg)
+                uk.pixelinteractor.app.WatsonSession.phaseTwo.trackOpenApp(pkg)
+            }
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -379,6 +392,47 @@ class WatsonAccessibilityService : AccessibilityService() {
         match.node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
         lastFocusedEditable = match.node
         return if (focused || match.editable) label else null
+    }
+
+    fun currentPlace(): String {
+        val heading = nodes().firstOrNull { it.heading && it.label.isNotBlank() }?.label
+        val title = heading ?: nodes().map { it.label }.firstOrNull { it.length > 8 }.orEmpty()
+        val app = foregroundPackage.ifBlank { "this app" }
+        return if (title.isBlank()) app else "$app, $title"
+    }
+
+    fun openAppPackages(): List<String> {
+        return try {
+            windows.mapNotNull { it.root?.packageName?.toString() }.distinct()
+        } catch (_: Exception) {
+            listOfNotNull(foregroundPackage.takeIf { it.isNotBlank() })
+        }
+    }
+
+    fun landNearPlay(): String {
+        val labels = listOf("play", "play video", "watch", "play trailer")
+        val match = nodes().firstOrNull { node ->
+            labels.any { node.label.equals(it, true) || node.label.contains(it, true) } && (node.clickable || node.label.isNotBlank())
+        }
+        if (match != null) {
+            match.node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            match.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            return "Landed near ${match.label.ifBlank { "the play control" }}. TalkBack can take it from here."
+        }
+        val heading = nodes().firstOrNull { it.heading && it.label.isNotBlank() }
+        if (heading != null) {
+            heading.node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            return "I could not see a play control. Focus is on ${heading.label}. TalkBack can take it from here."
+        }
+        return "I opened the screen. I could not see a play control. TalkBack can take it from here."
+    }
+
+    fun importantComments(): String {
+        val comments = nodes().map { it.label }.filter {
+            it.contains("comment", true) || it.length in 40..180
+        }.distinct().take(3)
+        if (comments.isEmpty()) return "I could not read important comments from this screen."
+        return "Comments first: ${comments.joinToString(" ")}"
     }
 
     fun focusStart(label: String): String {

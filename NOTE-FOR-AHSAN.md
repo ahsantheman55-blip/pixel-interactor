@@ -1,23 +1,23 @@
-# Note for Ahsan: Watson 0.6.0
+# Note for Ahsan: Watson 0.6.1
 
-Watson, version 0.6.0, is ready as a debug APK named `watson-0.6.0-debug.apk`. The package is `uk.pixelinteractor.app`, so it should update the installed app if that is the same package.
+Watson, version 0.6.1, is ready as a debug APK named `watson-0.6.1-debug.apk`. The package is `uk.pixelinteractor.app`, so it should update the installed app if that is the same package.
 
 This build was not tested on your phone.
 
 ## What changed
 
-Say interactive mode or continuous mode.
+Watson now keeps listening from its listening service, so a search or a note can be asked while another app is in front. A note asked for here is saved against the current app or page.
 
-Continuous mode is for musing, music, and reading. Watson listens. If music is playing it talks less. It does not act on its own.
+After the advise-first step, Watson presents the curated list and asks where you want to go. You can pick a lane, such as YouTube, then name a rough category. Watson narrows the list, discusses the best picks, and then takes you to that item's screen, as close to the play control as it can see. It mentions comments first if the screen exposes them.
 
-Interactive mode is for acting. Before research, and before phone or app actions, Watson looks around, compares, gives advice, and waits for your word. Say yes, open it, or continue when you want it to go ahead. Say no to stay here.
+Quiet mode is the name for the old continuous mode. Say done to seal a loop. If a question goes unanswered for ten seconds, Watson plays a short chime and says it is still waiting.
 
-Deep research uses onboard reasoning. Watson searches, compares sources, grades them, and suggests how to conduct the research. It does not open a page until you say so. After you say yes, it opens the first source in the browser or YouTube, reads it, saves the link and a note, and offers the next choices. Grok stays optional if you save a key.
+Take a note, make a plan, deep research, light research, curation, and music search can be combined in one ask.
 
-The 0.4.1 and 0.5.0 journal fixes stay. Heard speech and Watson's own replies are not journal content. Local reasoning still speaks its checks.
+The 0.4.1, 0.5.0, and 0.6.0 fixes stay. Watson will not switch TalkBack off.
 
 ## Limits
 
-This build was not tested on your phone. Chess diagrams come from website text such as a FEN string, not from photos. Some websites block automated reading. TalkBack stays under your control. Watson will not switch TalkBack off.
+This build was not tested on your phone. Landing near the play control depends on the other app exposing that control. YouTube comments are often hidden from the screen text Watson can read. Android can still interrupt listening.
 
-Copy the APK to the Pixel, open it, allow the install, allow the microphone, and turn on Watson navigator if you want focus jumps, the app switcher, and screen advice.
+Copy the APK to the Pixel, open it, allow the install, allow the microphone, and turn on Watson navigator.

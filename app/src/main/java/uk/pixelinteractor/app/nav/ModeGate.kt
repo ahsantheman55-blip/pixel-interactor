@@ -1,7 +1,8 @@
 package uk.pixelinteractor.app.nav
 
 object ModeGate {
-    fun isContinuous(mode: String): Boolean = mode.equals("continuous", ignoreCase = true)
+    fun isContinuous(mode: String): Boolean =
+        mode.equals("continuous", ignoreCase = true) || mode.equals("quiet", ignoreCase = true)
 
     fun acting(kind: ParsedCommand.Kind): Boolean {
         return kind in setOf(

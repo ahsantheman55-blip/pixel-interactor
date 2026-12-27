@@ -13,6 +13,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import uk.pixelinteractor.app.MainActivity
 import uk.pixelinteractor.app.R
+import uk.pixelinteractor.app.WatsonSession
 
 class ListenService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
@@ -22,6 +23,7 @@ class ListenService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_SLEEP -> {
+                if (WatsonSession.ready) WatsonSession.listener.stop()
                 releaseWake()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -30,6 +32,8 @@ class ListenService : Service() {
             else -> {
                 startInForeground()
                 holdWake()
+                WatsonSession.ensure(this)
+                WatsonSession.maybeListen()
             }
         }
         return START_STICKY

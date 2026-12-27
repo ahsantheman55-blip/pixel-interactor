@@ -54,7 +54,7 @@ class Navigator(
             say("What's the plan? TalkBack looks off, so this is sandbox mode. I will not say the word link. I did not switch TalkBack. You do that yourself.")
             handle(ParsedCommand(ParsedCommand.Kind.WHATS_THE_PLAN))
         } else {
-            say("Watson. Listening. TalkBack can stay on. Say interactive mode or continuous mode, what's the plan, or a command.")
+            say("Watson. Listening. TalkBack can stay on. Say interactive mode or quiet mode, what's the plan, or a command.")
         }
         phaseTwo?.onApp("watson opened")
     }
@@ -264,7 +264,9 @@ class Navigator(
             ParsedCommand.Kind.SUBMIT -> submit(service)
             ParsedCommand.Kind.NO -> say("No.")
             ParsedCommand.Kind.UNKNOWN -> {
-                if (phaseTwo?.handle(command, raw.ifBlank { command.argument }, service) == true) {
+                if (phaseTwo?.handleCombined(raw.ifBlank { command.argument }, service) == true) {
+                    // Combined ask such as a note plus research.
+                } else if (phaseTwo?.handle(command, raw.ifBlank { command.argument }, service) == true) {
                     // Phase 2 handled a loose phrase.
                 } else if (looksLikeTypingRequest(command.argument)) {
                     dialog = Dialog.WAIT_CONFIRM
@@ -559,7 +561,8 @@ class Navigator(
         setStatus(spoken)
         val music = (context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
         val continuous = try {
-            uk.pixelinteractor.app.store.WatsonStore(context).snapshot().watsonMode == "continuous"
+            val mode = uk.pixelinteractor.app.store.WatsonStore(context).snapshot().watsonMode
+            mode == "continuous" || mode == "quiet"
         } catch (_: Exception) {
             false
         }

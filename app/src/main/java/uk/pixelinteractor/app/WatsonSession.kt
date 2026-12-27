@@ -1,0 +1,122 @@
+package uk.pixelinteractor.app
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import uk.pixelinteractor.app.a11y.TalkBackState
+import uk.pixelinteractor.app.a11y.WatsonAccessibilityService
+import uk.pixelinteractor.app.haptic.Haptics
+import uk.pixelinteractor.app.nav.Navigator
+import uk.pixelinteractor.app.nav.PhaseTwo
+import uk.pixelinteractor.app.profile.KnownDetails
+import uk.pixelinteractor.app.speech.BritishTts
+import uk.pixelinteractor.app.speech.VoiceListener
+import uk.pixelinteractor.app.store.ShortItem
+import uk.pixelinteractor.app.store.WatsonStore
+
+/**
+ * Process-wide Watson runtime so listening and deployment loops can continue
+ * while another app is in front. TalkBack is never switched off.
+ */
+object WatsonSession {
+    private val main = Handler(Looper.getMainLooper())
+    lateinit var store: WatsonStore
+        private set
+    lateinit var tts: BritishTts
+        private set
+    lateinit var navigator: Navigator
+        private set
+    lateinit var phaseTwo: PhaseTwo
+        private set
+    lateinit var listener: VoiceListener
+        private set
+    lateinit var haptics: Haptics
+        private set
+    @Volatile var ready: Boolean = false
+        private set
+    var statusSink: ((String) -> Unit)? = null
+    var shortlistSink: ((List<ShortItem>, Boolean) -> Unit)? = null
+
+    @Synchronized
+    fun ensure(context: Context) {
+        if (ready) return
+        val app = context.applicationContext
+        store = WatsonStore(app)
+        haptics = Haptics(app)
+        tts = BritishTts(app) { maybeListen() }
+        lateinit var createdPhase: PhaseTwo
+        navigator = Navigator(
+            context = app,
+            tts = tts,
+            haptics = haptics,
+            details = KnownDetails(app),
+            setStatus = { text -> main.post { statusSink?.invoke(text) } },
+            onSleepChanged = { },
+            phaseTwo = null
+        )
+        createdPhase = PhaseTwo(
+            context = app,
+            store = store,
+            tts = tts,
+            say = { text -> main.post { speak(app, text) } },
+            sandbox = { navigator.sandbox || TalkBackState.sandboxLikely(app) },
+            showShortlist = { items, visible -> main.post { shortlistSink?.invoke(items, visible) } },
+            openUrl = { url, spoken -> main.post { openUrl(app, url, spoken) } }
+        )
+        phaseTwo = createdPhase
+        navigator = Navigator(
+            context = app,
+            tts = tts,
+            haptics = haptics,
+            details = KnownDetails(app),
+            setStatus = { text -> main.post { statusSink?.invoke(text) } },
+            onSleepChanged = { awake ->
+                if (!awake) listener.stop() else maybeListen()
+            },
+            phaseTwo = createdPhase
+        )
+        listener = VoiceListener(
+            context = app,
+            onHeard = { heard -> main.post { navigator.onHeard(heard) } },
+            canListen = { navigator.awake && !tts.speaking }
+        )
+        WatsonAccessibilityService.instance?.onAppChanged = { pkg ->
+            store.update { it.copy(lastApp = pkg) }
+            if (pkg.isNotBlank()) {
+                store.recordEvent("navigation", pkg)
+                phaseTwo.trackOpenApp(pkg)
+            }
+        }
+        ready = true
+    }
+
+    fun maybeListen() {
+        if (!ready || !navigator.awake || tts.speaking) return
+        listener.start()
+    }
+
+    fun speak(context: Context, text: String) {
+        val spoken = if (navigator.sandbox) {
+            text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
+        } else text
+        statusSink?.invoke(spoken)
+        val music = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive
+        val quiet = store.snapshot().watsonMode == "quiet" || store.snapshot().watsonMode == "continuous"
+        val voiced = if (quiet && music) spoken.substringBefore(". ").ifBlank { spoken }.take(180) else spoken
+        tts.speak(voiced)
+    }
+
+    fun openUrl(context: Context, url: String, spoken: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            speak(context, spoken)
+            store.addTrail(url)
+            store.recordEvent("navigation", url)
+        } catch (_: Exception) {
+            speak(context, "I could not open that address.")
+        }
+    }
+}

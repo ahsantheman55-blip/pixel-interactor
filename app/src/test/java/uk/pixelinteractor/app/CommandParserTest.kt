@@ -122,6 +122,22 @@ class CommandParserTest {
         assertEquals(false, RequestTier.shouldRingGrok(ParsedCommand.Kind.YOUTUBE_SEARCH, "search youtube for bach", skip = false, force = false))
         assertEquals(false, RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, "pottery across museums and youtube", skip = false, force = false))
         assertEquals(ParsedCommand.Kind.CONTINUOUS_MODE, CommandParser.parse("continuous mode").kind)
+        assertEquals(ParsedCommand.Kind.CONTINUOUS_MODE, CommandParser.parse("quiet mode").kind)
+        assertEquals(ParsedCommand.Kind.TAKE_NOTE, CommandParser.parse("take a note here").kind)
+        assertEquals("here", CommandParser.parse("take a note here").argument)
+        assertEquals(ParsedCommand.Kind.LOOP_DONE, CommandParser.parse("done").kind)
+        assertEquals(ParsedCommand.Kind.MAKE_PLAN, CommandParser.parse("make a plan").kind)
+        val combined = uk.pixelinteractor.app.nav.CombinedAsk.parse("take a note here and deep research D-Day Air Force")
+        assertTrue(combined != null && combined.note && combined.deep)
+        val lanes = uk.pixelinteractor.app.research.CuratedLanes.spoken(
+            listOf(
+                ShortItem("D-Day documentary", "YouTube film", "https://www.youtube.com/watch?v=abcdefghijk", "youtube"),
+                ShortItem("JSTOR D-Day", "Scholarly archive", "https://www.jstor.org/", "academic")
+            )
+        )
+        assertTrue(lanes.contains("curated list"))
+        assertTrue(lanes.contains("Where do you want to go"))
+        assertEquals("documentaries", uk.pixelinteractor.app.research.CuratedLanes.detectLane("stick with YouTube"))
         assertEquals(ParsedCommand.Kind.INTERACTIVE_MODE, CommandParser.parse("interactive mode").kind)
         assertEquals(ParsedCommand.Kind.SMALL_BREAK, CommandParser.parse("I deserve a small break").kind)
         assertEquals(ParsedCommand.Kind.SITE_FEEDBACK, CommandParser.parse("this website was really good").kind)
