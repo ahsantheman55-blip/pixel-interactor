@@ -32,7 +32,7 @@ object GrokPlanParser {
                         .ifBlank { raw.take(240) },
                     discipline = root.optString("discipline").ifBlank { request }.trim(),
                     criteria = root.optString("criteria").ifBlank { request }.trim(),
-                    items = items.take(10),
+                    items = items,
                     steps = stringList(root, "steps"),
                     instructions = stringList(root, "instructions").ifEmpty { stringList(root, "watson_instructions") },
                     raw = raw
@@ -61,7 +61,7 @@ object GrokPlanParser {
             val url = Regex("""https?://\S+""").find(cleaned)?.value.orEmpty()
             val title = cleaned.substringBefore(".").substringBefore(" - ").take(80)
             ShortItem(title, cleaned.take(180), url, "grok")
-        }.take(8)
+        }
         val nudge = lines.firstOrNull()?.take(240) ?: raw.take(240)
         return DayPlan(
             day = day,

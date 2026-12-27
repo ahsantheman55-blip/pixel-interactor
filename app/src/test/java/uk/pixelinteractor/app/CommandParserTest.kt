@@ -8,6 +8,9 @@ import uk.pixelinteractor.app.nav.CommandParser
 import uk.pixelinteractor.app.nav.ParsedCommand
 import uk.pixelinteractor.app.profile.FieldMatcher
 import uk.pixelinteractor.app.research.DayRecall
+import uk.pixelinteractor.app.research.HabitGuess
+import uk.pixelinteractor.app.research.OffTopic
+import uk.pixelinteractor.app.research.OfflineReasoner
 import uk.pixelinteractor.app.research.GrokClient
 import uk.pixelinteractor.app.research.GrokGate
 import uk.pixelinteractor.app.research.GrokPlanParser
@@ -157,6 +160,9 @@ class CommandParserTest {
         assertEquals("Use a text course.", parsed.nudge)
         assertEquals("LearnCpp", parsed.items.first().title)
         assertEquals("Open https://www.learncpp.com/", parsed.instructions.first())
+        val many = (1..15).joinToString(",") { """{"title":"Item $it","summary":"S$it","url":""}""" }
+        val big = GrokPlanParser.parse("""{"nudge":"Many items.","items":[$many]}""", "pottery", "2026-12-27")
+        assertEquals(15, big.items.size)
         val memory = StoreCodec.decode(
             StoreCodec.encode(
                 StoreState(
@@ -191,8 +197,8 @@ class CommandParserTest {
         assertEquals("Start with museum pages.", memory.dayPlan?.nudge)
         assertTrue(DayRecall.project(memory, "pottery").contains("pottery"))
         assertTrue(DayRecall.offlineAnswer(memory, "2026-12-27", "pottery").contains("offline fallback"))
-        assertEquals(80, MemoryLimits.LISTS)
-        assertEquals(400, MemoryLimits.TURNS)
+        assertEquals(400, MemoryLimits.LISTS)
+        assertEquals(8000, MemoryLimits.TURNS)
         val mind = StoreState(
             enjoyments = listOf(uk.pixelinteractor.app.store.Enjoyment("2026-12-27", "Bach", true)),
             habits = listOf(uk.pixelinteractor.app.store.AppHabit("youtube", 6, "2026-12-27", "search")),
@@ -202,13 +208,29 @@ class CommandParserTest {
         assertTrue(OfflineMind.habits(mind).contains("youtube"))
         assertTrue(OfflineMind.recommend(mind).contains("Local recommendation"))
         assertTrue(OfflineMind.dayTrack(mind, "2026-12-27").contains("Day track"))
+        val deep = StoreState(
+            habits = listOf(uk.pixelinteractor.app.store.AppHabit("com.bank.app", 9, "2026-12-20", "opened")),
+            enjoyments = listOf(uk.pixelinteractor.app.store.Enjoyment("2026-12-21", "com.bank.app", false)),
+            notes = listOf(uk.pixelinteractor.app.store.VoiceNote("n1", "2026-12-21", "bank app felt hard and inaccessible")),
+            dailyRules = "keep today simple"
+        )
+        val guesses = HabitGuess.guesses(deep, "2026-12-27")
+        assertTrue(guesses.isNotEmpty())
+        assertTrue(guesses.first().note.contains("Deeper guess"))
+        assertTrue(guesses.first().evidence.isNotEmpty())
+        val planState = StoreState(
+            dayPlan = DayPlan("2026-12-27", "pottery", "Start with museums.", "pottery", "earliest pottery")
+        )
+        assertEquals(true, OffTopic.isOffTopic(planState, "tell me a joke about the weather today please"))
+        assertTrue(OfflineReasoner.converse(planState, "2026-12-27", "where does the pottery work stand").contains("local reasoning"))
+        assertTrue(OfflineReasoner.widerPlan(planState, "2026-12-27", "phone").contains("practical next step"))
         val list = OfflineJudge.shortlist(
             "accessible introduction to C++",
             decoded.items,
             8
         )
         assertTrue(list.isNotEmpty())
-        assertTrue(list.size <= 10)
+        assertTrue(list.isNotEmpty())
         assertTrue(list.any { it.title.contains("C++", true) || it.title.contains("LearnCpp") || it.summary.contains("C++") })
     }
 
@@ -220,7 +242,22 @@ class CommandParserTest {
         val reply = GrokClient.ask("", "rank these notes")
         assertEquals(false, reply.ok)
         assertTrue(reply.error.contains("No Grok key"))
-        assertEquals("grok-2-latest", GrokClient.MODEL)
+        assertEquals("grok-4.7", GrokClient.MODEL)
+        assertEquals(ParsedCommand.Kind.STUDY, CommandParser.parse("I want to study something").kind)
+        assertEquals(ParsedCommand.Kind.STUDY, CommandParser.parse("study earliest pottery").kind)
+        assertEquals(ParsedCommand.Kind.MOVE_ON, CommandParser.parse("move on").kind)
+        assertEquals(ParsedCommand.Kind.ITINERARY, CommandParser.parse("what's this itinerary of today").kind)
+        assertEquals(ParsedCommand.Kind.CHESS, CommandParser.parse("find test games where Black won").kind)
+        val games = uk.pixelinteractor.app.chess.ChessLibrary.starter
+        assertTrue(games.size >= 2)
+        assertTrue(games.first().moves.isNotEmpty())
+        val ranked = uk.pixelinteractor.app.chess.ChessJudge.rank(games, wantBlackWin = true, wantLong = false, wantOpposite = false)
+        assertTrue(ranked.isNotEmpty())
+        val board = uk.pixelinteractor.app.chess.ChessBoard()
+        assertEquals(true, board.applySan("e4"))
+        assertTrue(uk.pixelinteractor.app.reading.ReadingCore.judgeMinutes("short") in 1..5)
+        assertEquals(5000, MemoryLimits.ITEMS)
+        assertEquals(4000, MemoryLimits.YOUTUBE)
         val planReply = GrokClient.askPlan("", "rank these notes", "2026-12-27")
         assertEquals(false, planReply.first.ok)
         assertEquals(null, planReply.second)

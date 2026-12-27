@@ -144,6 +144,7 @@ class Navigator(
             ParsedCommand.Kind.WHATS_THE_PLAN -> {
                 plan(service)
                 phaseTwo?.speakHeldPlan()
+                phaseTwo?.widerPlan(service?.foregroundPackage.orEmpty())
             }
             ParsedCommand.Kind.SANDBOX -> {
                 if (TalkBackState.isTalkBackOn(context)) {
@@ -270,6 +271,8 @@ class Navigator(
                     say("I understood a research request: ${command.argument}.")
                     phaseTwo?.handle(ParsedCommand(ParsedCommand.Kind.RESEARCH, command.argument), raw, service)
                         ?: say("I did not catch a command. Say what can you do.")
+                } else if (phaseTwo?.handleLoose(raw.ifBlank { command.argument }) == true) {
+                    // Off-topic return or local conversation.
                 } else {
                     say("I did not catch a command. Say what can you do.")
                 }
@@ -296,6 +299,7 @@ class Navigator(
     private fun plan(service: WatsonAccessibilityService?) {
         if (service == null) {
             say("Turn on Watson navigator in accessibility settings if you want app switcher, page mapping, and form filling. I can still open YouTube links. ${TaskerCheck.spokenStatus(context)}")
+            phaseTwo?.widerPlan("")
             return
         }
         val map = service.mapPage(sandbox)

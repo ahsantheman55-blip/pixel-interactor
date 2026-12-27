@@ -98,6 +98,40 @@ data class SpokenTurn(
     val at: Long = System.currentTimeMillis()
 )
 
+data class YoutubeRef(
+    val id: String,
+    val title: String,
+    val url: String,
+    val description: String = "",
+    val notes: String = "",
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+data class ReadingLog(
+    val id: String,
+    val day: String,
+    val title: String,
+    val url: String = "",
+    val excerpt: String = "",
+    val minutes: Int = 1,
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+data class Itinerary(
+    val day: String,
+    val title: String,
+    val items: List<String>,
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+data class ExploreState(
+    val topic: String = "",
+    val items: List<ShortItem> = emptyList(),
+    val index: Int = 0,
+    val mode: String = "",
+    val active: Boolean = false
+)
+
 data class DayPlan(
     val day: String,
     val request: String,

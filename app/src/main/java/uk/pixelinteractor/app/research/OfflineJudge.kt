@@ -55,9 +55,9 @@ object OfflineJudge {
         val picked = if (ranked.isEmpty()) fromSeeds.sortedByDescending { score(words, it.first.title) }.map { it.first } else ranked
         val size = when {
             picked.size <= 5 -> picked.size.coerceAtLeast(1)
-            else -> picked.size.coerceAtMost(limit.coerceIn(5, 10))
+            else -> picked.size.coerceAtMost(limit.coerceAtLeast(5))
         }
-        return picked.take(size.coerceAtLeast(1).coerceAtMost(10))
+        return picked.take(size.coerceAtLeast(1))
     }
 
     fun opinion(criteria: String): String {

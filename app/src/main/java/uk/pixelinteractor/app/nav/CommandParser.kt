@@ -98,6 +98,20 @@ data class ParsedCommand(
         ENJOYMENT,
         LOCAL_RECOMMEND,
         HABITS,
+        STUDY,
+        MOVE_ON,
+        ESCAPE,
+        TANGENT,
+        ITINERARY,
+        STOCKTAKE,
+        STAY_NUDGE,
+        CONFUSED,
+        NEXT_ARTICLE,
+        BEST_VIDEO,
+        RETRAIN,
+        CHESS,
+        LOAD_MODEL,
+        COLLECT_IDEAS,
         UNKNOWN
     }
 }
@@ -259,6 +273,34 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.LOCAL_RECOMMEND)
             "phone habits", "app habits", "why do i keep opening apps" ->
                 return ParsedCommand(ParsedCommand.Kind.HABITS)
+            "i want to study something", "study something", "exploration mode" ->
+                return ParsedCommand(ParsedCommand.Kind.STUDY)
+            "move on", "leave this", "i am satisfied", "im satisfied" ->
+                return ParsedCommand(ParsedCommand.Kind.MOVE_ON)
+            "help me find a way out", "escape this problem", "get me out of this" ->
+                return ParsedCommand(ParsedCommand.Kind.ESCAPE)
+            "what's this itinerary of today", "whats this itinerary of today",
+            "what is this itinerary of today", "today's itinerary" ->
+                return ParsedCommand(ParsedCommand.Kind.ITINERARY)
+            "stocktaking", "stocktaking summary", "how is the research going" ->
+                return ParsedCommand(ParsedCommand.Kind.STOCKTAKE)
+            "enable stay nudge", "disable stay nudge", "would you like to stay" ->
+                return ParsedCommand(ParsedCommand.Kind.STAY_NUDGE, text)
+            "i am confused", "im confused", "i don't understand", "i dont understand" ->
+                return ParsedCommand(ParsedCommand.Kind.CONFUSED)
+            "next article from the same website", "next article" ->
+                return ParsedCommand(ParsedCommand.Kind.NEXT_ARTICLE)
+            "recommend me the best video on youtube that matches this",
+            "best matching youtube video", "best video" ->
+                return ParsedCommand(ParsedCommand.Kind.BEST_VIDEO)
+            "look on the internet with my input", "retraining mode" ->
+                return ParsedCommand(ParsedCommand.Kind.RETRAIN)
+            "load offline model", "offline model" ->
+                return ParsedCommand(ParsedCommand.Kind.LOAD_MODEL)
+            "collect ideas", "collecting ideas" ->
+                return ParsedCommand(ParsedCommand.Kind.COLLECT_IDEAS)
+            "chess", "test games", "find test games" ->
+                return ParsedCommand(ParsedCommand.Kind.CHESS)
             "where was i", "where was I" -> return ParsedCommand(ParsedCommand.Kind.WHERE_WAS_I)
             "research trail", "where have we been" ->
                 return ParsedCommand(ParsedCommand.Kind.RESEARCH_TRAIL)
@@ -304,6 +346,18 @@ object CommandParser {
         }
         if (text.startsWith("shuffle ")) {
             return ParsedCommand(ParsedCommand.Kind.SHUFFLE_PLAYLIST, text.removePrefix("shuffle ").trim())
+        }
+        if (text.startsWith("i want to study ") || text.startsWith("study ")) {
+            return ParsedCommand(ParsedCommand.Kind.STUDY, text.substringAfter("study ").trim())
+        }
+        if (text.startsWith("switch to ") || text.startsWith("now ") && text.contains("documentar")) {
+            return ParsedCommand(ParsedCommand.Kind.TANGENT, text.substringAfter(" ").trim())
+        }
+        if (text.contains("chess") || text.contains("pgn") || text.contains("test game")) {
+            return ParsedCommand(ParsedCommand.Kind.CHESS, text)
+        }
+        if (text.startsWith("look on the internet with my input")) {
+            return ParsedCommand(ParsedCommand.Kind.RETRAIN, text)
         }
 
         if (text.startsWith("bookmark this in ") || text.startsWith("save this in ") ||

@@ -62,6 +62,43 @@ class WatsonStore(context: Context) {
         return note
     }
 
+    fun saveYoutube(title: String, url: String, description: String, notes: String = ""): YoutubeRef {
+        val ref = YoutubeRef(newId(), title, url, description, notes)
+        update { state ->
+            val others = state.youtube.filterNot { it.url == url && url.isNotBlank() || it.title.equals(title, true) }
+            state.copy(youtube = (others + ref).takeLast(MemoryLimits.YOUTUBE))
+        }
+        journal("youtube", title)
+        return ref
+    }
+
+    fun saveReading(title: String, url: String, excerpt: String, minutes: Int): ReadingLog {
+        val log = ReadingLog(newId(), today(), title, url, excerpt.take(2000), minutes)
+        update { it.copy(readings = (it.readings + log).takeLast(MemoryLimits.READINGS)) }
+        journal("reading", title)
+        return log
+    }
+
+    fun saveItinerary(title: String, items: List<String>) {
+        update { it.copy(itinerary = Itinerary(today(), title, items)) }
+        journal("itinerary", title)
+    }
+
+    fun saveExplore(state: ExploreState) {
+        update { it.copy(explore = state) }
+    }
+
+    fun alreadyRead(url: String, title: String): Boolean {
+        val readings = snapshot().readings
+        return readings.any { url.isNotBlank() && it.url == url || it.title.equals(title, true) }
+    }
+
+    fun addSilentNote(text: String): VoiceNote {
+        val note = VoiceNote(newId(), today(), text)
+        update { it.copy(notes = (it.notes + note).takeLast(MemoryLimits.NOTES)) }
+        return note
+    }
+
     fun notesFor(day: String): List<VoiceNote> = snapshot().notes.filter { it.day == day }
 
     fun journal(kind: String, text: String) {
@@ -87,9 +124,9 @@ class WatsonStore(context: Context) {
         return saveCuratedList(title, links, limit = 7)
     }
 
-    fun saveCuratedList(title: String, links: List<LinkNote>, limit: Int = 20): SavedList {
+    fun saveCuratedList(title: String, links: List<LinkNote>, limit: Int = Int.MAX_VALUE): SavedList {
         val cleanTitle = title.ifBlank { "research list" }
-        val list = SavedList(newId(), cleanTitle, links.take(limit))
+        val list = SavedList(newId(), cleanTitle, if (limit == Int.MAX_VALUE) links else links.take(limit))
         update { state ->
             val others = state.lists.filterNot { it.title.equals(cleanTitle, ignoreCase = true) }
             state.copy(lists = (others + list).takeLast(MemoryLimits.LISTS))
@@ -239,16 +276,18 @@ class WatsonStore(context: Context) {
 }
 
 object MemoryLimits {
-    const val ITEMS = 200
-    const val NOTES = 400
-    const val JOURNAL = 400
-    const val LISTS = 80
-    const val TURNS = 400
-    const val SESSIONS = 40
-    const val PLANS = 20
-    const val DOWNLOADS = 30
-    const val TRAIL = 40
-    const val CURATED_LINKS = 20
-    const val ENJOYMENTS = 200
-    const val HABITS = 40
+    const val ITEMS = 5000
+    const val NOTES = 4000
+    const val JOURNAL = 8000
+    const val LISTS = 400
+    const val TURNS = 8000
+    const val SESSIONS = 400
+    const val PLANS = 200
+    const val DOWNLOADS = 4000
+    const val TRAIL = 400
+    const val CURATED_LINKS = Int.MAX_VALUE
+    const val ENJOYMENTS = 2000
+    const val HABITS = 200
+    const val YOUTUBE = 4000
+    const val READINGS = 4000
 }

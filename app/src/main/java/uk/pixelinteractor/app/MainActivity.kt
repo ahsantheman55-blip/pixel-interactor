@@ -108,6 +108,18 @@ class MainActivity : AppCompatActivity() {
         requestNeededPermissions()
         applyAwake(true)
         tryRaiseSpeech()
+        scheduleStayNudge()
+    }
+
+    private fun scheduleStayNudge() {
+        status.postDelayed({
+            if (navigator.awake && store.snapshot().stayNudge) {
+                val message = "Would you like to stay?"
+                setStatus(message)
+                tts.speak(message)
+            }
+            scheduleStayNudge()
+        }, 30 * 60 * 1000L)
     }
 
     override fun onResume() {

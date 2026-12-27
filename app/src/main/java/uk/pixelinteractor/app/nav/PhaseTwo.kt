@@ -10,8 +10,11 @@ import uk.pixelinteractor.app.net.PageFetch
 import uk.pixelinteractor.app.research.DayRecall
 import uk.pixelinteractor.app.research.GrokClient
 import uk.pixelinteractor.app.research.GrokGate
+import uk.pixelinteractor.app.research.HabitGuess
+import uk.pixelinteractor.app.research.OffTopic
 import uk.pixelinteractor.app.research.OfflineJudge
 import uk.pixelinteractor.app.research.OfflineMind
+import uk.pixelinteractor.app.research.OfflineReasoner
 import uk.pixelinteractor.app.research.RequestTier
 import uk.pixelinteractor.app.store.DayPlan
 import uk.pixelinteractor.app.youtube.YouTubeLinks
@@ -41,8 +44,27 @@ class PhaseTwo(
     private var pendingList = mutableListOf<LinkNote>()
     private var lastTrouble: String = ""
     private var remindedUnsaved: Boolean = false
+    private var chessActive: Boolean = false
+    private var chessGames: List<uk.pixelinteractor.app.chess.PgnGame> = emptyList()
+    private var chessIndex: Int = 0
+    private var chessMove: Int = 0
+    private var chessBoard = uk.pixelinteractor.app.chess.ChessBoard()
+    private var chessRecorded = uk.pixelinteractor.app.chess.ChessBoard()
+    private var awaitingStudyTopic: Boolean = false
+    private var awaitingPrompt: Boolean = false
 
     fun handle(command: ParsedCommand, raw: String, service: WatsonAccessibilityService?): Boolean {
+        if (awaitingStudyTopic) {
+            awaitingStudyTopic = false
+            startStudy(raw)
+            return true
+        }
+        if (awaitingPrompt) {
+            awaitingPrompt = false
+            store.addNote("Reading answer: $raw")
+            say("Saved. Say next one to continue.")
+            return true
+        }
         if (noteCapture) {
             if (command.kind == ParsedCommand.Kind.STOP_DICTATING || command.kind == ParsedCommand.Kind.GO_TO_SLEEP) {
                 noteCapture = false
@@ -349,6 +371,65 @@ class PhaseTwo(
                 say("A full screen reader is a future request. This version is a navigator. I will not start that build until you ask for it.")
                 true
             }
+            ParsedCommand.Kind.STUDY -> {
+                startStudy(command.argument.ifBlank { raw })
+                true
+            }
+            ParsedCommand.Kind.MOVE_ON, ParsedCommand.Kind.ESCAPE -> {
+                leaveTopic(command.kind == ParsedCommand.Kind.ESCAPE)
+                true
+            }
+            ParsedCommand.Kind.TANGENT -> {
+                switchTangent(command.argument.ifBlank { raw })
+                true
+            }
+            ParsedCommand.Kind.ITINERARY -> {
+                val plan = store.snapshot().itinerary
+                if (plan == null || plan.day != store.today()) say("No itinerary is saved for today.")
+                else say("Today's itinerary, ${plan.title}. ${plan.items.joinToString(". ")}")
+                true
+            }
+            ParsedCommand.Kind.STOCKTAKE -> {
+                val state = store.snapshot()
+                say(uk.pixelinteractor.app.reading.ReadingCore.stocktake(state.explore.topic.ifBlank { "today" }, state.items.size + state.downloads.size, state.readings.size, state.youtube.size))
+                true
+            }
+            ParsedCommand.Kind.STAY_NUDGE -> {
+                val disable = command.argument.contains("disable")
+                store.update { it.copy(stayNudge = !disable) }
+                say(if (disable) "Stay-or-go nudge is off." else "Stay-or-go nudge is on. About every half hour I may ask whether you would like to stay.")
+                true
+            }
+            ParsedCommand.Kind.CONFUSED -> {
+                learningDetour(raw)
+                true
+            }
+            ParsedCommand.Kind.NEXT_ARTICLE -> {
+                nextSameSite()
+                true
+            }
+            ParsedCommand.Kind.BEST_VIDEO -> {
+                bestVideo()
+                true
+            }
+            ParsedCommand.Kind.RETRAIN -> {
+                retrain(command.argument.ifBlank { raw })
+                true
+            }
+            ParsedCommand.Kind.CHESS -> {
+                startChess(command.argument.ifBlank { raw })
+                true
+            }
+            ParsedCommand.Kind.LOAD_MODEL -> {
+                say(uk.pixelinteractor.app.reading.OfflineModel.status(context, store.snapshot().offlineModelPath))
+                true
+            }
+            ParsedCommand.Kind.COLLECT_IDEAS -> {
+                store.journal("ideas", raw)
+                store.addNote("Idea: $raw")
+                say("Idea collected and saved. Nothing collected is forgotten while the store has room.")
+                true
+            }
             else -> false
         }
     }
@@ -362,6 +443,17 @@ class PhaseTwo(
     }
 
     fun nextInSession(service: WatsonAccessibilityService?): Boolean {
+        if (chessActive) {
+            chessNext()
+            return true
+        }
+        val explore = store.snapshot().explore
+        if (explore.active && explore.items.isNotEmpty()) {
+            val next = (explore.index + 1).coerceAtMost(explore.items.lastIndex)
+            store.saveExplore(explore.copy(index = next))
+            readExploreItem(explore.items[next], next, explore.items.size)
+            return true
+        }
         val reading = store.snapshot()
         if (reading.readingText.isNotBlank()) {
             val paragraphs = paragraphs(reading.readingText)
@@ -405,6 +497,78 @@ class PhaseTwo(
         store.update { it.copy(lastApp = pkg) }
         store.journal("app", pkg)
         store.recordHabit(pkg, "opened")
+        writeHabitGuesses()
+    }
+
+    fun widerPlan(appHint: String) {
+        writeHabitGuesses()
+        say(OfflineReasoner.widerPlan(store.snapshot(), store.today(), appHint))
+    }
+
+    fun handleLoose(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isBlank()) return false
+        if (OffTopic.isOffTopic(store.snapshot(), text)) {
+            returnFromOffTopic(text)
+            return true
+        }
+        if (chessActive && text.contains("jump") && text.contains("move")) {
+            val n = Regex("""\d+""").find(text)?.value?.toIntOrNull() ?: 20
+            chessJump(if (text.contains("back")) -n else n)
+            return true
+        }
+        if (chessActive && (text.contains("back to the game") || text.contains("return to the game"))) {
+            chessReturn()
+            return true
+        }
+        if (chessActive && text.startsWith("try ")) {
+            val novel = text.removePrefix("try ").trim()
+            val recorded = chessGames.getOrNull(chessIndex)?.moves?.getOrNull(chessMove).orEmpty()
+            if (chessBoard.applySan(novel)) {
+                say(uk.pixelinteractor.app.chess.ChessJudge.judgeNovel(recorded, novel, chessBoard))
+            } else {
+                say("That move was not accepted by the board bookkeeping.")
+            }
+            return true
+        }
+        if (text.split(" ").size >= 4) {
+            say(OfflineReasoner.converse(store.snapshot(), store.today(), text))
+            return true
+        }
+        return false
+    }
+
+    private fun writeHabitGuesses() {
+        val guesses = HabitGuess.guesses(store.snapshot(), store.today())
+        guesses.forEach { guess ->
+            val already = store.snapshot().notes.any { it.text == guess.note }
+            if (!already) store.addSilentNote(guess.note)
+        }
+        guesses.filter { it.important && it.spoken.isNotBlank() }.take(1).forEach { say(it.spoken) }
+    }
+
+    private fun returnFromOffTopic(raw: String) {
+        val local = OffTopic.wayBack(store.snapshot())
+        say(local)
+        if (!RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, raw, shouldSkipGrok(raw), force = false)) {
+            say(OfflineReasoner.converse(store.snapshot(), store.today(), raw))
+            return
+        }
+        if (!store.hasGrokKey() || !NetworkCheck.online(context)) {
+            say("I am using the offline fallback. ${OfflineReasoner.converse(store.snapshot(), store.today(), raw)}")
+            return
+        }
+        background {
+            val plan = ringGrokForPlan("The user went off topic. Current plan: ${store.heldPlan()?.criteria}. Utterance: $raw. Explain how to get back on topic.")
+            main.post {
+                if (plan != null) {
+                    holdPlan(plan, plan.items.ifEmpty { store.heldPlan()?.items.orEmpty() })
+                    say(plan.nudge)
+                } else {
+                    say(OfflineReasoner.converse(store.snapshot(), store.today(), raw))
+                }
+            }
+        }
     }
 
     private fun startResearch(criteria: String, raw: String) {
@@ -431,15 +595,15 @@ class PhaseTwo(
                 sourceNote += " ${DayRecall.offlineAnswer(store.snapshot(), store.today(), criteria)}"
             }
             if (items.isEmpty()) {
-                items = OfflineJudge.shortlist(criteria, saved, 8)
+                items = OfflineJudge.shortlist(criteria, saved, 40)
             }
             if (NetworkCheck.online(context) && plan == null) {
                 val search = PageFetch.searchDuckDuckGo("$criteria accessible screen reader")
                 if (search.ok) {
-                    val hits = PageFetch.parseSearchHits(search.text, 8).map {
+                    val hits = PageFetch.parseSearchHits(search.text, 40).map {
                         ShortItem(it.first, "Found on the web for your criteria. I have not fully read this page yet.", it.second, "web")
                     }
-                    if (hits.isNotEmpty()) items = (hits + items).distinctBy { it.title.lowercase() }.take(8)
+                    if (hits.isNotEmpty()) items = (hits + items).distinctBy { it.title.lowercase() }
                 }
             }
             if (plan != null) holdPlan(plan, items)
@@ -447,7 +611,7 @@ class PhaseTwo(
                 id = UUID.randomUUID().toString(),
                 discipline = plan?.discipline ?: disciplineOf(criteria),
                 criteria = plan?.criteria ?: criteria,
-                items = items.take(10).ifEmpty {
+                items = items.ifEmpty {
                     listOf(ShortItem("No strong match", "Save notes as we go, or add a Grok key later.", "", "local"))
                 },
                 notes = plan?.nudge.orEmpty()
@@ -458,10 +622,12 @@ class PhaseTwo(
             store.journal("research", criteria)
             main.post {
                 showShortlist(session.items, !sandbox())
-                val spoken = session.items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
+                val spokenItems = session.items.take(10)
+                val spoken = spokenItems.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
+                val more = if (session.items.size > spokenItems.size) " ${session.items.size - spokenItems.size} more are saved. Say next one or recall the list." else ""
                 val mode = if (sandbox()) "Sandbox mode, so this list is voice only." else "The list is at the top of the Watson screen for TalkBack."
                 val held = if (plan != null) " The plan is stored for this project. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
-                say("$sourceNote $mode $spoken$held The list is saved. You can recall it later by topic.")
+                say("$sourceNote $mode $spoken$more$held The list is saved. You can recall it later by topic.")
             }
         }
     }
@@ -469,7 +635,7 @@ class PhaseTwo(
     private fun finishLocalResearch(criteria: String, sourceNote: String) {
         background {
             val saved = store.snapshot().items + store.snapshot().downloads
-            val items = OfflineJudge.shortlist(criteria, saved, 8)
+            val items = OfflineJudge.shortlist(criteria, saved, 40)
             val session = ResearchSession(
                 id = UUID.randomUUID().toString(),
                 discipline = disciplineOf(criteria),
@@ -481,8 +647,10 @@ class PhaseTwo(
             store.addTrail(criteria)
             main.post {
                 showShortlist(session.items, !sandbox())
-                val spoken = session.items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
-                say("$sourceNote $spoken The list is saved.")
+                val spokenItems = session.items.take(10)
+                val spoken = spokenItems.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
+                val more = if (session.items.size > spokenItems.size) " ${session.items.size - spokenItems.size} more are saved." else ""
+                say("$sourceNote $spoken$more The list is saved.")
             }
         }
     }
@@ -832,7 +1000,7 @@ class PhaseTwo(
         store.saveCuratedList(
             title,
             items.map { LinkNote(it.title, it.url, it.summary) },
-            limit = 20
+            limit = items.size.coerceAtLeast(1)
         )
     }
 
@@ -875,6 +1043,191 @@ class PhaseTwo(
                 }
             }
         }
+    }
+
+    private fun startStudy(raw: String) {
+        val topic = raw.replace("i want to study something", "").replace("study something", "").replace("exploration mode", "").trim()
+        if (topic.isBlank() || topic == "i want to study something") {
+            awaitingStudyTopic = true
+            say("What do you want to study?")
+            return
+        }
+        val mode = uk.pixelinteractor.app.reading.ReadingCore.inferMode(raw)
+        say("I take this as $mode. I am preparing a reading list. I will not tap or control the phone.")
+        background {
+            var items = uk.pixelinteractor.app.reading.ReadingCore.starterResources(topic)
+            if (NetworkCheck.online(context)) {
+                val search = PageFetch.searchDuckDuckGo("$topic article blog youtube public domain")
+                if (search.ok) {
+                    val hits = PageFetch.parseSearchHits(search.text, 40).map {
+                        ShortItem(it.first, "Found for study. Watson will read, not tap.", it.second, "web")
+                    }
+                    if (hits.isNotEmpty()) items = (hits + items).distinctBy { it.title.lowercase() }
+                }
+            }
+            items.forEach { item ->
+                store.saveItem("source", item.title, item.url, item.summary, topic)
+                if (item.source == "youtube" || item.url.contains("youtube")) {
+                    store.saveYoutube(item.title, item.url, item.summary)
+                }
+            }
+            store.saveExplore(uk.pixelinteractor.app.store.ExploreState(topic, items, 0, mode, true))
+            store.saveCuratedList(topic, items.map { LinkNote(it.title, it.url, it.summary) }, items.size.coerceAtLeast(1))
+            store.saveItinerary("$mode: $topic", items.map { it.title })
+            main.post {
+                showShortlist(items, !sandbox())
+                say("Study list saved with ${items.size} items. I will judge 1 to 5 minutes for each. Say next one to advance.")
+                readExploreItem(items.first(), 0, items.size)
+            }
+        }
+    }
+
+    private fun readExploreItem(item: ShortItem, index: Int, total: Int) {
+        background {
+            val fetched = if (item.url.startsWith("http") && NetworkCheck.online(context) && !item.url.contains("youtube.com/results")) {
+                uk.pixelinteractor.app.reading.ReadingCore.fetchReadable(item.url)
+            } else false to item.summary
+            val text = if (fetched.first) fetched.second else item.summary
+            val salient = uk.pixelinteractor.app.reading.ReadingCore.salient(text, store.snapshot().explore.topic)
+            val minutes = uk.pixelinteractor.app.reading.ReadingCore.judgeMinutes(salient)
+            store.saveReading(item.title, item.url, salient, minutes)
+            if (item.url.contains("youtube")) store.saveYoutube(item.title, item.url, item.summary)
+            main.post {
+                val already = if (store.alreadyRead(item.url, item.title)) " This was already in the log, so I am not treating it as new work." else ""
+                say("Item ${index + 1} of $total. ${item.title}. I judge about $minutes minutes.$already $salient")
+                if (uk.pixelinteractor.app.reading.ReadingCore.isLong(salient)) {
+                    awaitingPrompt = true
+                    say(store.snapshot().studyPrompt)
+                } else {
+                    say("Short reading, so no pause. Say next one when you want the next item.")
+                }
+            }
+        }
+    }
+
+    private fun leaveTopic(escape: Boolean) {
+        chessActive = false
+        store.saveExplore(store.snapshot().explore.copy(active = false))
+        store.journal("leave", store.snapshot().explore.topic)
+        say(if (escape) "I will help you leave this problem. You do not have to return to it. Name a different topic when you are ready." else "Moving on. The log is saved. Name the next topic.")
+    }
+
+    private fun switchTangent(topic: String) {
+        leaveTopic(false)
+        say("Switching to $topic. I will read salient content, note unanswered questions, and save a few videos or playlists in the log. I cannot press controls.")
+        startStudy(topic)
+    }
+
+    private fun learningDetour(raw: String) {
+        val topic = store.snapshot().explore.topic.ifBlank { raw }
+        say("You sound confused about $topic. I will take a learning detour and read a simpler source. I will not tap.")
+        startStudy("introduction to $topic")
+    }
+
+    private fun nextSameSite() {
+        val last = store.snapshot().readings.lastOrNull()
+        if (last == null) {
+            say("No article has been read yet.")
+            return
+        }
+        val host = last.url.substringAfter("://").substringBefore("/")
+        val next = store.snapshot().items.firstOrNull { it.url.contains(host) && it.title != last.title }
+        if (next == null) say("I have no other saved article from $host yet.")
+        else readExploreItem(ShortItem(next.title, next.notes.ifBlank { next.text }, next.url, next.kind), 0, 1)
+    }
+
+    private fun bestVideo() {
+        val topic = store.snapshot().explore.topic.ifBlank { store.snapshot().lastPlace }
+        val hit = store.snapshot().youtube.maxByOrNull { ref ->
+            uk.pixelinteractor.app.research.OfflineJudge.tokens(topic).count { ref.title.lowercase().contains(it) || ref.description.lowercase().contains(it) }
+        }
+        if (hit == null) say("No YouTube reference is stored yet. I can search by title and link, and I cannot press YouTube controls.")
+        else say("Best stored match: ${hit.title}. ${hit.description} ${hit.url}. This is a judgment from titles and descriptions, not from watching the video.")
+    }
+
+    private fun retrain(raw: String) {
+        if (shouldSkipGrok(raw)) {
+            say("You asked me not to use Grok. I will use your input with local reasoning. ${OfflineReasoner.converse(store.snapshot(), store.today(), raw)}")
+            return
+        }
+        askGrok("Look on the internet with this user input and give a subjective judgment: $raw", force = true)
+    }
+
+    private fun startChess(raw: String) {
+        say("Chess is one use of the reading core. I will hold the game in memory from move lists. I will not scan a board or tap.")
+        background {
+            var games = uk.pixelinteractor.app.chess.ChessLibrary.starter
+            val url = Regex("""https?://\S+""").find(raw)?.value
+            if (url != null && NetworkCheck.online(context)) {
+                val fetched = PageFetch.get(url)
+                if (fetched.ok) {
+                    val parsed = uk.pixelinteractor.app.chess.PgnParser.parseMany(fetched.text)
+                    if (parsed.isNotEmpty()) games = parsed + games
+                }
+            }
+            val ranked = uk.pixelinteractor.app.chess.ChessJudge.rank(
+                games,
+                wantBlackWin = raw.contains("black"),
+                wantLong = raw.contains("long") || raw.contains("150"),
+                wantOpposite = raw.contains("opposite")
+            )
+            chessGames = ranked
+            chessIndex = 0
+            chessActive = ranked.isNotEmpty()
+            main.post {
+                if (ranked.isEmpty()) {
+                    say("No games are loaded.")
+                    return@post
+                }
+                val top = ranked.first()
+                say("I found ${ranked.size} stored games. Top pick: ${top.white} against ${top.black}, ${top.moves.size} moves, result ${top.result}. Say choose this one, or next one for the next game.")
+                loadChessGame(top)
+            }
+        }
+    }
+
+    private fun loadChessGame(game: uk.pixelinteractor.app.chess.PgnGame) {
+        chessBoard.reset()
+        chessRecorded.reset()
+        chessMove = 0
+        game.moves.take(1).forEach {
+            chessBoard.applySan(it)
+            chessRecorded.applySan(it)
+        }
+        chessMove = 1.coerceAtMost(game.moves.size)
+        val poker = store.snapshot().notes.joinToString(" ") { it.text }
+        say(uk.pixelinteractor.app.chess.ChessJudge.commentary(game, chessBoard, poker))
+    }
+
+    private fun chessNext() {
+        val game = chessGames.getOrNull(chessIndex) ?: return
+        if (chessMove < game.moves.size) {
+            val san = game.moves[chessMove]
+            chessBoard.applySan(san)
+            chessRecorded.applySan(san)
+            chessMove++
+            say("Move $chessMove, $san. ${chessBoard.describe()}")
+        } else if (chessIndex < chessGames.lastIndex) {
+            chessIndex++
+            say("Next game.")
+            loadChessGame(chessGames[chessIndex])
+        } else {
+            say("That was the last stored game. Say move on to switch topics, or save.")
+        }
+    }
+
+    fun chessJump(plies: Int) {
+        val game = chessGames.getOrNull(chessIndex) ?: return
+        chessBoard.reset()
+        val target = (chessMove + plies).coerceIn(0, game.moves.size)
+        game.moves.take(target).forEach { chessBoard.applySan(it) }
+        chessMove = target
+        say("Jumped to move $chessMove. ${chessBoard.describe()}")
+    }
+
+    fun chessReturn() {
+        chessBoard.restore(chessRecorded.snapshot())
+        say("Back to the recorded game. ${chessBoard.describe()}")
     }
 
     private fun shouldSkipGrok(raw: String): Boolean {

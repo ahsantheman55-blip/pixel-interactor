@@ -43,6 +43,31 @@ object StoreCodec {
                 arr.put(JSONObject().put("name", it.name).put("count", it.count).put("lastDay", it.lastDay).put("lastAction", it.lastAction))
             }
         })
+        root.put("youtube", JSONArray().also { arr ->
+            state.youtube.forEach {
+                arr.put(JSONObject().put("id", it.id).put("title", it.title).put("url", it.url).put("description", it.description).put("notes", it.notes).put("savedAt", it.savedAt))
+            }
+        })
+        root.put("readings", JSONArray().also { arr ->
+            state.readings.forEach {
+                arr.put(JSONObject().put("id", it.id).put("day", it.day).put("title", it.title).put("url", it.url).put("excerpt", it.excerpt).put("minutes", it.minutes).put("savedAt", it.savedAt))
+            }
+        })
+        state.itinerary?.let {
+            root.put("itinerary", JSONObject().put("day", it.day).put("title", it.title).put("items", JSONArray(it.items)).put("savedAt", it.savedAt))
+        }
+        root.put("exploreTopic", state.explore.topic)
+        root.put("exploreIndex", state.explore.index)
+        root.put("exploreMode", state.explore.mode)
+        root.put("exploreActive", state.explore.active)
+        root.put("exploreItems", JSONArray().also { arr ->
+            state.explore.items.forEach {
+                arr.put(JSONObject().put("title", it.title).put("summary", it.summary).put("url", it.url).put("source", it.source))
+            }
+        })
+        root.put("stayNudge", state.stayNudge)
+        root.put("offlineModelPath", state.offlineModelPath)
+        root.put("studyPrompt", state.studyPrompt)
         return root.toString()
     }
 
@@ -85,7 +110,28 @@ object StoreCodec {
             },
             habits = root.optJSONArray("habits").mapObjects {
                 AppHabit(it.optString("name"), it.optInt("count"), it.optString("lastDay"), it.optString("lastAction"))
-            }
+            },
+            youtube = root.optJSONArray("youtube").mapObjects {
+                YoutubeRef(it.optString("id"), it.optString("title"), it.optString("url"), it.optString("description"), it.optString("notes"), it.optLong("savedAt"))
+            },
+            readings = root.optJSONArray("readings").mapObjects {
+                ReadingLog(it.optString("id"), it.optString("day"), it.optString("title"), it.optString("url"), it.optString("excerpt"), it.optInt("minutes"), it.optLong("savedAt"))
+            },
+            itinerary = root.optJSONObject("itinerary")?.let {
+                Itinerary(it.optString("day"), it.optString("title"), it.optJSONArray("items").stringList(), it.optLong("savedAt"))
+            },
+            explore = ExploreState(
+                topic = root.optString("exploreTopic"),
+                items = root.optJSONArray("exploreItems").mapObjects {
+                    ShortItem(it.optString("title"), it.optString("summary"), it.optString("url"), it.optString("source"))
+                },
+                index = root.optInt("exploreIndex"),
+                mode = root.optString("exploreMode"),
+                active = root.optBoolean("exploreActive")
+            ),
+            stayNudge = root.optBoolean("stayNudge", true),
+            offlineModelPath = root.optString("offlineModelPath"),
+            studyPrompt = root.optString("studyPrompt").ifBlank { "What did you take from that?" }
         )
     }
 
@@ -273,5 +319,12 @@ data class StoreState(
     val dayPlan: DayPlan? = null,
     val plans: List<DayPlan> = emptyList(),
     val enjoyments: List<Enjoyment> = emptyList(),
-    val habits: List<AppHabit> = emptyList()
+    val habits: List<AppHabit> = emptyList(),
+    val youtube: List<YoutubeRef> = emptyList(),
+    val readings: List<ReadingLog> = emptyList(),
+    val itinerary: Itinerary? = null,
+    val explore: ExploreState = ExploreState(),
+    val stayNudge: Boolean = true,
+    val offlineModelPath: String = "",
+    val studyPrompt: String = "What did you take from that?"
 )

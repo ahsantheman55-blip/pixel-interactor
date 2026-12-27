@@ -10,10 +10,11 @@ import java.net.URL
  * Optional online reasoning. The API key is never built into the app.
  * Without a key, or without a network, callers must use the local fallback.
  *
- * Model name stays grok-2-latest, the name already used in 0.3.0.
+ * Model name is grok-4.7, the latest generally available xAI chat model
+ * listed on the current xAI models page.
  */
 object GrokClient {
-    const val MODEL = "grok-2-latest"
+    const val MODEL = "grok-4.7"
     private const val ENDPOINT = "https://api.x.ai/v1/chat/completions"
 
     data class Reply(val ok: Boolean, val text: String, val error: String = "")
@@ -42,7 +43,7 @@ object GrokClient {
                 "items":[{"title":"...","summary":"snappy summary","url":"https://... or empty"}],
                 "steps":["short step"],
                 "instructions":["what Watson should do next, such as open a URL, search YouTube by link, save a page, or read an item"]}
-                Give 5 to 10 items when the topic allows, fewer for a small topic.
+                Give as many useful items as the research produces. Do not stop at 10 if more are warranted.
                 Instructions must be things a phone navigator can try: open a URL, YouTube search by link, save, read, or speak a next step.
                 """.trimIndent()
             } else {
