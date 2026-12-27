@@ -102,6 +102,7 @@ class WatsonStore(context: Context) {
     fun notesFor(day: String): List<VoiceNote> = snapshot().notes.filter { it.day == day }
 
     fun journal(kind: String, text: String) {
+        if (!JournalPolicy.deliberate(kind)) return
         val entry = JournalEntry(today(), kind, text)
         update { it.copy(journal = (it.journal + entry).takeLast(MemoryLimits.JOURNAL)) }
     }

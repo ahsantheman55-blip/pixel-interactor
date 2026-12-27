@@ -78,7 +78,8 @@ class MainActivity : AppCompatActivity() {
         )
         listener = VoiceListener(
             context = this,
-            onHeard = { heard -> runOnUiThread { navigator.onHeard(heard) } }
+            onHeard = { heard -> runOnUiThread { navigator.onHeard(heard) } },
+            canListen = { navigator.awake && !tts.speaking }
         )
 
         findViewById<Button>(R.id.launchGemini).setOnClickListener {
@@ -139,7 +140,6 @@ class MainActivity : AppCompatActivity() {
             }
             WatsonAccessibilityService.instance?.onAppChanged = { pkg ->
                 store.update { it.copy(lastApp = pkg) }
-                store.journal("app", pkg)
             }
         }
     }

@@ -16,6 +16,7 @@ import uk.pixelinteractor.app.research.OfflineJudge
 import uk.pixelinteractor.app.research.OfflineMind
 import uk.pixelinteractor.app.research.OfflineReasoner
 import uk.pixelinteractor.app.research.RequestTier
+import uk.pixelinteractor.app.research.ResearchPhrases
 import uk.pixelinteractor.app.store.DayPlan
 import uk.pixelinteractor.app.youtube.YouTubeLinks
 import uk.pixelinteractor.app.speech.BritishTts
@@ -61,8 +62,7 @@ class PhaseTwo(
         }
         if (awaitingPrompt) {
             awaitingPrompt = false
-            store.addNote("Reading answer: $raw")
-            say("Saved. Say next one to continue.")
+            say("Thank you. Say next one to continue.")
             return true
         }
         if (noteCapture) {
@@ -196,9 +196,7 @@ class PhaseTwo(
                 true
             }
             ParsedCommand.Kind.DAY_JOURNAL -> {
-                val entries = store.journalFor(store.today())
-                if (entries.isEmpty()) say("Today's journal is empty so far.")
-                else say("Day journal. ${entries.takeLast(12).joinToString(" ") { it.text }}")
+                say(uk.pixelinteractor.app.research.JournalSpeak.speak(store.snapshot(), store.today()))
                 true
             }
             ParsedCommand.Kind.BOOKMARK_DAY -> {
@@ -321,7 +319,7 @@ class PhaseTwo(
             ParsedCommand.Kind.SAVE_RESEARCH_POINT -> {
                 val title = currentTitle(service)
                 store.saveItem("research", title, service?.guessUrl().orEmpty(), service?.visibleText().orEmpty(), "research point")
-                store.journal("research", title)
+                store.journal("research-point", title)
                 say("Saved this research point: $title.")
                 true
             }
@@ -495,7 +493,6 @@ class PhaseTwo(
     fun onApp(pkg: String) {
         if (pkg.isBlank() || pkg == context.packageName) return
         store.update { it.copy(lastApp = pkg) }
-        store.journal("app", pkg)
         store.recordHabit(pkg, "opened")
         writeHabitGuesses()
     }
@@ -531,11 +528,36 @@ class PhaseTwo(
             }
             return true
         }
-        if (text.split(" ").size >= 4) {
+        if (looksLikeJournal(text)) {
+            say(uk.pixelinteractor.app.research.JournalSpeak.speak(store.snapshot(), store.today()))
+            return true
+        }
+        if (looksLikeRequest(text)) {
+            return false
+        }
+        if (text.split(" ").size >= 3) {
+            if (ResearchPhrases.looksLikeResearch(text) || text.contains("website") || text.contains("study")) {
+                startResearch(text, text)
+                return true
+            }
             say(OfflineReasoner.converse(store.snapshot(), store.today(), text))
             return true
         }
         return false
+    }
+
+    private fun looksLikeJournal(text: String): Boolean {
+        val value = text.lowercase()
+        return value.contains("journal") || value.contains("journey")
+    }
+
+    private fun looksLikeRequest(text: String): Boolean {
+        val value = text.lowercase()
+        val cues = listOf(
+            "read", "study", "find", "search", "open", "play", "next", "save", "recall",
+            "research", "youtube", "chess", "volume", "journal", "note", "plan"
+        )
+        return cues.any { value.contains(it) }
     }
 
     private fun writeHabitGuesses() {
@@ -574,11 +596,21 @@ class PhaseTwo(
     private fun startResearch(criteria: String, raw: String) {
         val skip = shouldSkipGrok(raw)
         if (!RequestTier.shouldRingGrok(ParsedCommand.Kind.RESEARCH, raw, skip, force = false)) {
-            say("I am using the offline fallback.")
-            finishLocalResearch(criteria, DayRecall.offlineAnswer(store.snapshot(), store.today(), criteria) + " " + OfflineMind.recommend(store.snapshot()))
+            say("I will look up the first source and read it. I am not reading the journal.")
+            finishLocalResearch(criteria, "Local research.")
             return
         }
-        say("I am ringing Grok for this research, unless you say don't.")
+        if (!store.hasGrokKey()) {
+            say("No Grok key is stored, so I cannot ring Grok. I will still open the first website and read it.")
+            finishLocalResearch(criteria, "No Grok key is stored.")
+            return
+        }
+        if (!NetworkCheck.online(context)) {
+            say("There is no network, so I cannot reach a website or ring Grok.")
+            finishLocalResearch(criteria, "No network.")
+            return
+        }
+        say("I am looking up the first source. I will read it when it arrives.")
         background {
             val plan = ringGrokForPlan(
                 "Make a curated list of varied accessible resources. Mix YouTube videos by link, academic institutions, Project Gutenberg, and specialised material where they fit. Request: $criteria"
@@ -591,11 +623,11 @@ class PhaseTwo(
                 !NetworkCheck.online(context) -> "There is no network, so I cannot ring Grok. I am using the offline fallback."
                 else -> "Grok did not return a plan. I am using the offline fallback."
             }
-            if (plan == null) {
-                sourceNote += " ${DayRecall.offlineAnswer(store.snapshot(), store.today(), criteria)}"
-            }
             if (items.isEmpty()) {
                 items = OfflineJudge.shortlist(criteria, saved, 40)
+            }
+            if (items.none { it.url.startsWith("http") }) {
+                items = (items + uk.pixelinteractor.app.reading.ReadingCore.starterResources(criteria)).distinctBy { it.title.lowercase() }
             }
             if (NetworkCheck.online(context) && plan == null) {
                 val search = PageFetch.searchDuckDuckGo("$criteria accessible screen reader")
@@ -619,7 +651,7 @@ class PhaseTwo(
             store.saveSession(session)
             autoSaveCurated(criteria, session.items)
             store.addTrail(criteria)
-            store.journal("research", criteria)
+            // Research criteria are a command transcript, not a deliberate journal entry.
             main.post {
                 showShortlist(session.items, !sandbox())
                 val spokenItems = session.items.take(10)
@@ -628,6 +660,7 @@ class PhaseTwo(
                 val mode = if (sandbox()) "Sandbox mode, so this list is voice only." else "The list is at the top of the Watson screen for TalkBack."
                 val held = if (plan != null) " The plan is stored for this project. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
                 say("$sourceNote $mode $spoken$more$held The list is saved. You can recall it later by topic.")
+                openAndReadFirst(session.items, criteria)
             }
         }
     }
@@ -635,7 +668,19 @@ class PhaseTwo(
     private fun finishLocalResearch(criteria: String, sourceNote: String) {
         background {
             val saved = store.snapshot().items + store.snapshot().downloads
-            val items = OfflineJudge.shortlist(criteria, saved, 40)
+            var items = OfflineJudge.shortlist(criteria, saved, 40)
+            if (NetworkCheck.online(context)) {
+                val search = PageFetch.searchDuckDuckGo(criteria)
+                if (search.ok) {
+                    val hits = PageFetch.parseSearchHits(search.text, 20).map {
+                        ShortItem(it.first, "Found on the web. Watson will read this page.", it.second, "web")
+                    }
+                    if (hits.isNotEmpty()) items = (hits + items).distinctBy { it.title.lowercase() }
+                }
+            }
+            if (items.none { it.url.startsWith("http") }) {
+                items = (items + uk.pixelinteractor.app.reading.ReadingCore.starterResources(criteria)).distinctBy { it.title.lowercase() }
+            }
             val session = ResearchSession(
                 id = UUID.randomUUID().toString(),
                 discipline = disciplineOf(criteria),
@@ -651,6 +696,35 @@ class PhaseTwo(
                 val spoken = spokenItems.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
                 val more = if (session.items.size > spokenItems.size) " ${session.items.size - spokenItems.size} more are saved." else ""
                 say("$sourceNote $spoken$more The list is saved.")
+                openAndReadFirst(session.items, criteria)
+            }
+        }
+    }
+
+    private fun openAndReadFirst(items: List<ShortItem>, topic: String) {
+        val candidates = items.filter { it.url.startsWith("http") && !it.url.contains("youtube.com/results") }
+        if (candidates.isEmpty()) {
+            say("I could not find a website to read for $topic.")
+            return
+        }
+        if (!NetworkCheck.online(context)) {
+            say("There is no network, so I cannot reach the first website.")
+            return
+        }
+        background {
+            for (item in candidates.take(4)) {
+                val fetched = uk.pixelinteractor.app.reading.ReadingCore.fetchReadable(item.url)
+                if (!fetched.first || fetched.second.length < 40) continue
+                val salient = uk.pixelinteractor.app.reading.ReadingCore.salient(fetched.second, topic)
+                store.saveReading(item.title, item.url, salient, uk.pixelinteractor.app.reading.ReadingCore.judgeMinutes(salient))
+                store.saveDownload(item.title, fetched.second.take(20000), item.url)
+                main.post {
+                    say("Reading the first website, ${item.title}. $salient")
+                }
+                return@background
+            }
+            main.post {
+                say("I found websites, but I could not read the first pages. Say next one to try the next source.")
             }
         }
     }

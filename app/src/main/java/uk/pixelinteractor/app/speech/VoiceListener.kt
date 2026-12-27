@@ -13,7 +13,8 @@ class VoiceListener(
     context: Context,
     private val onHeard: (String) -> Unit,
     private val onPartial: (String) -> Unit = {},
-    private val onFailed: (Int) -> Unit = {}
+    private val onFailed: (Int) -> Unit = {},
+    private val canListen: () -> Boolean = { true }
 ) : RecognitionListener {
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -54,6 +55,10 @@ class VoiceListener(
 
     private fun listenNow() {
         if (!running) return
+        if (!canListen()) {
+            restartLater(400)
+            return
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
@@ -92,7 +97,7 @@ class VoiceListener(
 
     override fun onResults(results: Bundle?) {
         val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-        if (heard.isNotBlank()) onHeard(heard)
+        if (heard.isNotBlank() && canListen()) onHeard(heard)
         restartLater(200)
     }
 

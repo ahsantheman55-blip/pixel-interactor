@@ -1,0 +1,27 @@
+Grok key for Watson
+
+What the key is
+A Grok API key is a password from xAI that lets an app talk to Grok. It is not your Grok chat login, and it does not open your personal Grok chat history. Watson only uses the key when it needs heavier online reasoning.
+
+How Watson uses it
+Watson keeps the key on the phone, in its own private storage. When a research request needs Grok, and the phone has a network, Watson sends that request to Grok with the key. If there is no key, Watson does not contact Grok. It can still look up a website and read it.
+
+What you can do
+You can leave the key blank and use Watson offline.
+You can paste a key later and save it.
+You can clear the key by saving a blank box.
+You can say don't ask Grok or don't use Grok if you do not want Watson to ring Grok.
+
+What you need to do on the phone
+1. Open Watson.
+2. On the Watson screen, find the line: Grok API key, optional. Leave blank to stay offline.
+3. Use the box under that line. The hint says: Paste a Grok API key later if you want online reasoning.
+4. Paste the key into that box.
+5. Press the button: Save Grok key on this phone.
+6. Watson will say: Grok key saved on this phone. Watson still works without using it.
+
+Permissions
+Watson does not ask for a special Grok permission.
+The Grok connection uses the Internet permission already in the app, and it checks that the phone has a network.
+The microphone permission is for speaking to Watson. It is not the Grok key.
+No key is built into the app.

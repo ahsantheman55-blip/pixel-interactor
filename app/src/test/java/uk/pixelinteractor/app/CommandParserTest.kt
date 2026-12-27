@@ -86,6 +86,9 @@ class CommandParserTest {
         assertEquals(ParsedCommand.Kind.TAKE_NOTE, CommandParser.parse("take a note").kind)
         assertEquals(ParsedCommand.Kind.YESTERDAY_NOTES, CommandParser.parse("previous day's notes").kind)
         assertEquals(ParsedCommand.Kind.DAY_JOURNAL, CommandParser.parse("day journal").kind)
+        assertEquals(ParsedCommand.Kind.DAY_JOURNAL, CommandParser.parse("my journal").kind)
+        assertEquals(ParsedCommand.Kind.DAY_JOURNAL, CommandParser.parse("my journey").kind)
+        assertEquals(ParsedCommand.Kind.DAY_JOURNAL, CommandParser.parse("read my journal").kind)
         assertEquals(ParsedCommand.Kind.CHOOSE_THIS, CommandParser.parse("choose this one").kind)
         assertEquals(ParsedCommand.Kind.SAVE_WHERE_WE_WERE, CommandParser.parse("save where we were").kind)
         assertEquals(ParsedCommand.Kind.CARRY_ON_RESEARCH, CommandParser.parse("can we carry on with that research").kind)
@@ -196,7 +199,7 @@ class CommandParserTest {
         assertEquals("earliest interesting pottery", memory.lists.first().title)
         assertEquals("Start with museum pages.", memory.dayPlan?.nudge)
         assertTrue(DayRecall.project(memory, "pottery").contains("pottery"))
-        assertTrue(DayRecall.offlineAnswer(memory, "2026-12-27", "pottery").contains("offline fallback"))
+        assertTrue(DayRecall.offlineAnswer(memory, "2026-12-27", "pottery").contains("Offline fallback"))
         assertEquals(400, MemoryLimits.LISTS)
         assertEquals(8000, MemoryLimits.TURNS)
         val mind = StoreState(
@@ -222,8 +225,21 @@ class CommandParserTest {
             dayPlan = DayPlan("2026-12-27", "pottery", "Start with museums.", "pottery", "earliest pottery")
         )
         assertEquals(true, OffTopic.isOffTopic(planState, "tell me a joke about the weather today please"))
-        assertTrue(OfflineReasoner.converse(planState, "2026-12-27", "where does the pottery work stand").contains("local reasoning"))
-        assertTrue(OfflineReasoner.widerPlan(planState, "2026-12-27", "phone").contains("practical next step"))
+        val answer = OfflineReasoner.converse(planState, "2026-12-27", "where does the pottery work stand")
+        assertTrue(answer.contains("held plan") || answer.contains("pottery") || answer.contains("local answer") || answer.contains("no stored"))
+        assertTrue(!answer.contains("I am using local reasoning"))
+        val journalState = StoreState(
+            journal = listOf(
+                uk.pixelinteractor.app.store.JournalEntry("2026-12-27", "heard", "find the first website"),
+                uk.pixelinteractor.app.store.JournalEntry("2026-12-27", "app", "com.android.chrome"),
+                uk.pixelinteractor.app.store.JournalEntry("2026-12-27", "note", "pottery notes")
+            )
+        )
+        val spokenJournal = uk.pixelinteractor.app.research.JournalSpeak.speak(journalState, "2026-12-27")
+        assertTrue(spokenJournal.contains("pottery notes"))
+        assertTrue(!spokenJournal.contains("com.android.chrome"))
+        assertTrue(!spokenJournal.contains("find the first website"))
+        assertTrue(OfflineReasoner.widerPlan(planState, "2026-12-27", "phone").contains("Next step"))
         val list = OfflineJudge.shortlist(
             "accessible introduction to C++",
             decoded.items,

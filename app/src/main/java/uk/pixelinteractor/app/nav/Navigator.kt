@@ -67,7 +67,6 @@ class Navigator(
             return
         }
         haptics.listenStop()
-        phaseTwo?.recordHeard(raw)
         when (dialog) {
             Dialog.WAIT_CONFIRM -> {
                 if (CommandParser.parse(raw).kind == ParsedCommand.Kind.CONFIRMED) {
@@ -142,9 +141,8 @@ class Navigator(
                 else say("Android refused the app switcher action.")
             }
             ParsedCommand.Kind.WHATS_THE_PLAN -> {
-                plan(service)
-                phaseTwo?.speakHeldPlan()
                 phaseTwo?.widerPlan(service?.foregroundPackage.orEmpty())
+                    ?: plan(service)
             }
             ParsedCommand.Kind.SANDBOX -> {
                 if (TalkBackState.isTalkBackOn(context)) {
@@ -221,7 +219,10 @@ class Navigator(
                 if (service == null) needService() else say(service.tapNamed(command.argument, sandbox))
             }
             ParsedCommand.Kind.READ_ONLY -> {
-                if (service == null) needService() else say(service.readOnly(command.argument))
+                if (command.argument.contains("journal") || command.argument.contains("journey")) {
+                    phaseTwo?.handle(ParsedCommand(ParsedCommand.Kind.DAY_JOURNAL), raw, service)
+                } else if (service == null) needService()
+                else say(service.readOnly(command.argument))
             }
             ParsedCommand.Kind.FILL_FORM -> fillForm(service)
             ParsedCommand.Kind.CONFIRMED -> {
@@ -553,7 +554,6 @@ class Navigator(
             text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
         } else text
         setStatus(spoken)
-        phaseTwo?.recordSpoken(spoken)
-        tts.speak(spoken)
+        tts.speak(spoken.take(900))
     }
 }

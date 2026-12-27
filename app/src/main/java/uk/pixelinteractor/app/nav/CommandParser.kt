@@ -221,7 +221,9 @@ object CommandParser {
             "previous day's notes", "discuss yesterdays notes" ->
                 return ParsedCommand(ParsedCommand.Kind.YESTERDAY_NOTES)
             "day journal", "read todays journal", "read today's journal", "todays journal",
-            "today's journal" -> return ParsedCommand(ParsedCommand.Kind.DAY_JOURNAL)
+            "today's journal", "my journal", "my journey", "the journal", "read my journal",
+            "read the journal", "read my journey", "open my journal", "journal" ->
+                return ParsedCommand(ParsedCommand.Kind.DAY_JOURNAL)
             "bookmark the day", "bookmark today" -> return ParsedCommand(ParsedCommand.Kind.BOOKMARK_DAY)
             "list voices", "what voices", "change voice" ->
                 return ParsedCommand(ParsedCommand.Kind.LIST_VOICES)

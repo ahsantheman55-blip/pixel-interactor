@@ -45,15 +45,13 @@ object DayRecall {
         val recalled = context(state, day)
         val week = week(state, recentDays(day))
         val project = project(state, request)
-        return "I am using the offline fallback. $recalled $week $project"
+        return "Offline fallback for $request. $project".take(400)
     }
 
     private fun horizon(state: StoreState, days: List<String>, label: String): String {
         val bits = mutableListOf<String>()
-        val journal = state.journal.filter { it.day in days }.takeLast(12)
+        val journal = state.journal.filter { it.day in days && uk.pixelinteractor.app.store.JournalPolicy.deliberate(it.kind) }.takeLast(8)
         if (journal.isNotEmpty()) bits += "Journal: ${journal.joinToString(" ") { it.text }}."
-        val turns = state.turns.filter { it.day in days }.takeLast(12)
-        if (turns.isNotEmpty()) bits += "Conversation: ${turns.joinToString(" ") { "${it.role}: ${it.text}" }}."
         state.dayPlan?.let { plan ->
             bits += "Held plan from ${plan.day}: ${plan.nudge.ifBlank { plan.request }}."
         }
