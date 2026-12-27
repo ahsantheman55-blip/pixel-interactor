@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF101418"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:id="@+id/title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:contentDescription="Watson, voice navigator"
+            android:text="Watson"
+            android:textColor="#FFF4F1E8"
+            android:textSize="36sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:contentDescription="@string/status_ready"
+            android:importantForAccessibility="yes"
+            android:text="@string/status_ready"
+            android:textColor="#FFF4F1E8"
+            android:textSize="22sp" />
+
+        <TextView
+            android:id="@+id/hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Speak a command. No wake word. Say go to sleep when you want the screen to rest. This is not a screen reader."
+            android:textColor="#FFD5D0C4"
+            android:textSize="18sp" />
+
+        <Button
+            android:id="@+id/launchGemini"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:minHeight="64dp"
+            android:text="@string/launch_gemini"
+            android:textSize="20sp" />
+
+        <Button
+            android:id="@+id/launchChatgpt"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="64dp"
+            android:text="@string/launch_chatgpt"
+            android:textSize="20sp" />
+
+        <Button
+            android:id="@+id/openAccessibility"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="64dp"
+            android:text="@string/open_accessibility"
+            android:textSize="20sp" />
+    </LinearLayout>
+</ScrollView>

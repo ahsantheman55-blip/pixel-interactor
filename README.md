@@ -1,59 +1,60 @@
-# Pixel Interactor: first version note
+# Watson: Pixel Interactor phase 1
 
-This is a navigator for your Pixel. It is not a screen reader. TalkBack stays in charge. The full NVDA-style reader is parked and is not in this app.
+Watson is the voice navigator for your Pixel. It is not a screen reader. The full screen reader is a future request and is not in this app.
 
-## What works in this version
+Application id: `uk.pixelinteractor.app`  
+Version: `0.2.0`  
+Debug APK: `watson-0.2.0-debug.apk`
 
-- Large labelled buttons, spoken feedback, British English speech.
-- Speak a command, or type a command.
-- Familiarisation lists the commands aloud. Next and previous move through the list.
-- YouTube searches, videos, and playlists open by link. The app does not press buttons inside YouTube.
-- Day log, stored on the phone, grouped by day. You can mark an entry as enjoyed.
-- Ship's log and missions. Dictate a note in the app, or share text to Pixel Interactor from another app. Notes stay on the phone, by day. The day plan uses those notes and open missions.
-- Directory, about 80 percent serious and 20 percent fun, from the 27 December design categories.
-- Website plan of about 10 places, with a short spoken map. Next and previous open the next link.
-- Deep-dive research across YouTube, official sites, Project Gutenberg, and similar public sources.
-- Serious research mode. It stays with serious sources. It can offer a break. Say yes, or carry on. If yes, it parks in serious audio. The next study command resumes. It cannot sense tiredness by itself.
-- Learning loop: starting source, examples, a small project, next topic, short quiz.
-- Play Store: opens a specific app page. You tap Install yourself.
-- Optional emergency scanner, if you turn on the accessibility service. It tries to name the foreground app and read visible labels. It can try a screenshot and OCR, and speak rough positions such as top left.
-- Distinct vibration patterns for stop, go, next, previous, scan, and corner.
-- Corner guidance. Recommended start is bottom left, inset from the edges. If the scanner can see a control there, it suggests another corner. Guidance only. It does not tap.
-- When Pixel Interactor is in front, it tries to raise its own speech. It also tries to lower accessibility speech volume. If Android refuses, it says so.
+This build was not tested on your phone. Speech, TalkBack, YouTube, and the accessibility actions need a check on the Pixel.
 
-## Permissions
+## What phase 1 does
 
-- Microphone: spoken commands and dictation. You can type instead.
-- Internet: short website maps.
-- Vibration: navigation patterns.
-- Optional accessibility service, named Pixel Interactor scanner. You turn it on yourself. It is not required for YouTube links, logs, or the directory.
-- On Android 13 and later, a sideloaded app may need Allow restricted settings before the accessibility service can be turned on. Open App info, then the menu, then Allow restricted settings.
-- Camera is not used.
-
-## What Android cannot do, or this version does not do
-
-- It cannot start a new YouTube video or search reliably while the screen is locked. Unlock first. Already-playing Premium audio is a YouTube matter, not this app.
-- It cannot press YouTube buttons, or add to a playlist by a reliable public method. It can open the video. You confirm the playlist.
-- It cannot read YouTube history or other apps' private history.
-- It cannot always know that TalkBack has stopped.
-- It does not read passwords.
-- It cannot remap TalkBack gestures.
-- It cannot change TalkBack volume on every phone. If that fails, only Pixel Interactor speech is raised.
-- A single vibrator cannot point left or right by itself. Direction is spoken when a scan can describe positions.
-- Live finger closer or farther guidance is not in this version. Taking over touch would fight TalkBack.
-- The front camera cannot see the screen without a mirror. Mirror hover is not built.
-- It does not auto-pause navigation apps. The parked sit-and-stand pause is not built.
-- It cannot install Play Store apps for you.
-- It cannot complete sign-in on websites. Ask Work Mate for sign-in advice.
-- Background listening while another app is in front is not reliable. Return to Pixel Interactor, or share text to it.
-- This build was not tested on your phone. Speech, TalkBack, YouTube, and the scanner need a check on the Pixel.
+- Speaks British English. Starts listening as soon as Watson opens. No wake word.
+- Voice operation. Gemini and ChatGPT stay one-touch launchable as a backup.
+- Stays awake until you say **go to sleep**. Say **wake up**, or open Watson again, to resume.
+- **App switcher** opens the overview of recent apps, using Android's recent-apps action.
+- Sandbox mode: you turn TalkBack off yourself. Watson never tries to switch TalkBack off. If TalkBack looks off, Watson opens with **what's the plan**, and reads pages without saying the word link.
+- Page mapping: **map the page**, **jump to content**, **tap** a named control, **read** only what you ask.
+- Form filling: fills known non-secret details such as name, email, date of birth, phone, address, city, and postcode. Never passwords. Stops at agreements and waits for your own yes. Never clicks yes on terms for you. A haptic for each filled field. A bigger haptic if submit is acknowledged and the page changes.
+- Edit-box takeover: asks what you want to type. Say **confirmed**, dictate, then **stop dictating**. Watson types the text and moves on.
+- Text-box return: say **please go back to the previous text box**, or name the box. Watson announces the return. Say **replace old with new**. Success haptic, or an error haptic if the edit is refused.
+- Navigation phrases: **back out**, **next one**, **skip this**, **stay here**, **read again**, **mark it**, **take me home**.
+- Home pages: **next page**, **previous page**, or **home page two**.
+- Long documents: **jump forward** or **jump back** in 5 percent steps.
+- YouTube: opens searches, videos, and playlists by link only.
+- Tasker: Watson can detect whether Tasker is installed. Using it needs Tasker's permission for outside apps to run tasks, which you turn on in Tasker.
+- Say **remember my name is**, then the value, to store a non-secret detail on the phone. Say **what can you do** to hear the command list.
 
 ## How to install
 
-1. Copy `pixel-interactor-debug.apk` to the phone.
-2. Open the file. Allow install from this source if Android asks.
-3. Open Pixel Interactor. Allow the microphone if you want speech.
-4. Leave TalkBack on.
-5. Optional: Settings, Accessibility, Pixel Interactor scanner. Turn it on only if you want emergency scans.
+1. Copy `watson-0.2.0-debug.apk` to the phone.
+2. Open the file. Allow install from this source if Android asks. This updates the installed `uk.pixelinteractor.app` if that is the package already on the phone.
+3. Open Watson. Allow the microphone, and notifications if Android asks.
+4. For app switcher, page mapping, form filling, home-page swipes, and 5 percent jumps: Settings, Accessibility, Watson navigator. Turn it on yourself.
+5. On Android 13 and later, a sideloaded app may need Allow restricted settings before the accessibility service can be turned on. Open App info, then the menu, then Allow restricted settings.
+6. Leave TalkBack on, unless you choose sandbox mode and turn TalkBack off yourself.
 
 The debug APK is for sideloading. It is not a Play Store release.
+
+## What Android cannot do, or this version does not do
+
+- A normal app cannot switch TalkBack off or on. Watson will not try.
+- Watson cannot always know that TalkBack has stopped.
+- Background listening while another app is in front is not reliable. Return to Watson if it stops hearing you.
+- Accessibility actions depend on the other app exposing controls. If a control has no label, Watson may not find it.
+- Watson does not press YouTube buttons, does not open History or Library, and cannot read watch history.
+- Home-page swipes are gestures. The launcher does not tell Watson the page number, so **home page two** moves one page at a time from home.
+- A 5 percent jump is a small scroll or swipe. Some apps do not report how far through a document you are.
+- Watson never fills or stores passwords.
+- Watson never clicks yes on terms for you.
+- This is not a full screen reader, and it does not take over TalkBack touch exploration.
+- Later ideas from the design log, such as chess commentary, Stockfish, news curation, and a full screen reader, are not in phase 1.
+
+## Permissions
+
+- Microphone: spoken commands and dictation.
+- Internet: opening YouTube and other links.
+- Vibration: field, submit, and error haptics.
+- Wake lock and a listening notification: stay awake until you say go to sleep.
+- Optional accessibility service, named Watson navigator. You turn it on yourself.
