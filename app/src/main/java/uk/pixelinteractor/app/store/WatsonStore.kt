@@ -119,6 +119,25 @@ class WatsonStore(context: Context) {
         update { it.copy(downloads = (it.downloads + item).takeLast(30)) }
     }
 
+    fun todayPlan(): DayPlan? {
+        val plan = snapshot().dayPlan ?: return null
+        return plan.takeIf { it.day == today() }
+    }
+
+    fun saveDayPlan(plan: DayPlan) {
+        update { it.copy(dayPlan = plan.copy(day = today())) }
+        journal("day-plan", plan.nudge.ifBlank { plan.request })
+    }
+
+    fun skipGrokToday(): Boolean {
+        val state = snapshot()
+        return state.skipGrokToday && state.skipGrokDay == today()
+    }
+
+    fun setSkipGrokToday(skip: Boolean) {
+        update { it.copy(skipGrokToday = skip, skipGrokDay = if (skip) today() else "") }
+    }
+
     private fun read(): StoreState {
         if (!file.exists()) return StoreState()
         return try {

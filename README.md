@@ -3,8 +3,8 @@
 Watson is the voice navigator for your Pixel. It is not a screen reader. The full screen reader is a future request and is not in this app.
 
 Application id: `uk.pixelinteractor.app`  
-Version: `0.3.0`  
-Debug APK: `watson-0.3.0-debug.apk`
+Version: `0.3.1`  
+Debug APK: `watson-0.3.1-debug.apk`
 
 This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots, and the accessibility actions need a check on the Pixel.
 
@@ -32,20 +32,20 @@ This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots,
 - **Voice notes**, including previous day's notes.
 - **Day journal**.
 - **Judged shortlists** and a research companion, with the list at the top of the screen when TalkBack is on, and voice-only in sandbox.
-- Optional **Grok** call. The API key is not in the app. You can enter it later. Watson works without it.
+- **Grok by default** for research and internet requests, unless you say don't ring Grok or don't use Grok. Grok's nudge and structured plan are stored for the day. Say ring Grok, with or without extra words, to ask again. Say follow the plan to use held instructions. The API key is not in the app. You can enter it later. If there is no key or no network, Watson says so and continues from saved notes. The model name is `grok-2-latest`.
 - **Lost and reroute**, keeping the journal and position, with an offline fallback from saved downloads.
 - **Save reminder**: you haven't saved that.
 - In-app speech voice choice. Watson uses media volume. TalkBack volume stays separate where Android allows.
 
 ## How to install
 
-1. Copy `watson-0.3.0-debug.apk` to the phone.
+1. Copy `watson-0.3.1-debug.apk` to the phone.
 2. Open the file. Allow install from this source if Android asks. This updates the installed `uk.pixelinteractor.app` if that is the package already on the phone.
 3. Open Watson. Allow the microphone, and notifications if Android asks.
 4. For app switcher, page mapping, form filling, acrobat jumps, screenshots, home-page swipes, and 5 percent jumps: Settings, Accessibility, Watson navigator. Turn it on yourself.
 5. On Android 13 and later, a sideloaded app may need Allow restricted settings before the accessibility service can be turned on.
 6. Leave TalkBack on, unless you choose sandbox mode and turn TalkBack off yourself.
-7. Optional: paste a Grok API key on the Watson screen later. Leave it blank to stay with saved notes.
+7. Paste a Grok API key on the Watson screen if you want research to ring Grok. Leave it blank to stay with saved notes. Say don't ring Grok if you want a day without Grok.
 
 The debug APK is for sideloading. It is not a Play Store release.
 

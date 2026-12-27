@@ -75,3 +75,17 @@ data class UnsavedLike(
     val url: String = "",
     val at: Long = System.currentTimeMillis()
 )
+
+data class DayPlan(
+    val day: String,
+    val request: String,
+    val nudge: String,
+    val discipline: String,
+    val criteria: String,
+    val items: List<ShortItem> = emptyList(),
+    val steps: List<String> = emptyList(),
+    val instructions: List<String> = emptyList(),
+    val instructionIndex: Int = 0,
+    val raw: String = "",
+    val savedAt: Long = System.currentTimeMillis()
+)

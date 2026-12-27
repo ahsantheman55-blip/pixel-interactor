@@ -74,6 +74,8 @@ data class ParsedCommand(
         CARRY_ON_RESEARCH,
         RESEARCH,
         ASK_GROK,
+        SKIP_GROK,
+        FOLLOW_PLAN,
         LOST_REROUTE,
         LIKE_THIS,
         WHERE_WAS_I,
@@ -103,6 +105,25 @@ object CommandParser {
     fun parse(raw: String): ParsedCommand {
         val text = normalise(raw)
         if (text.isEmpty()) return ParsedCommand(ParsedCommand.Kind.UNKNOWN)
+
+        if (uk.pixelinteractor.app.research.GrokGate.refuses(text) &&
+            text != "dont ring grok" && text != "do not ring grok" &&
+            text != "dont use grok" && text != "do not use grok" &&
+            text != "dont ask grok" && text != "do not ask grok" &&
+            text != "without grok" && text != "no grok"
+        ) {
+            val rest = text
+                .replace("dont ring grok", "")
+                .replace("do not ring grok", "")
+                .replace("dont use grok", "")
+                .replace("do not use grok", "")
+                .replace("dont ask grok", "")
+                .replace("do not ask grok", "")
+                .replace("without grok", "")
+                .replace("no grok", "")
+                .trim()
+            if (rest.isNotBlank()) return ParsedCommand(ParsedCommand.Kind.RESEARCH, rest)
+        }
 
         when (text) {
             "go to sleep", "sleep", "watson sleep" -> return ParsedCommand(ParsedCommand.Kind.GO_TO_SLEEP)
@@ -200,6 +221,14 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.CARRY_ON_RESEARCH)
             "ask grok", "use grok", "ring grok" ->
                 return ParsedCommand(ParsedCommand.Kind.ASK_GROK)
+            "don't ring grok", "dont ring grok", "do not ring grok",
+            "don't use grok", "dont use grok", "do not use grok",
+            "don't ask grok", "dont ask grok", "do not ask grok",
+            "without grok", "no grok" ->
+                return ParsedCommand(ParsedCommand.Kind.SKIP_GROK)
+            "follow the plan", "follow grok", "do the next step", "next step",
+            "follow the instructions" ->
+                return ParsedCommand(ParsedCommand.Kind.FOLLOW_PLAN)
             "im lost", "i am lost", "i'm lost", "i dont want to do this right now",
             "i don't want to do this right now", "lost and reroute" ->
                 return ParsedCommand(ParsedCommand.Kind.LOST_REROUTE)
@@ -284,8 +313,28 @@ object CommandParser {
         if (text.startsWith("carry on with ") || text.startsWith("continue ")) {
             return ParsedCommand(ParsedCommand.Kind.CARRY_ON_RESEARCH, text.substringAfter(" ").trim())
         }
-        if (text.startsWith("ask grok ") || text.startsWith("use grok ")) {
+        if (uk.pixelinteractor.app.research.GrokGate.refuses(text)) {
+            val rest = text
+                .replace("don't ring grok", "")
+                .replace("dont ring grok", "")
+                .replace("do not ring grok", "")
+                .replace("don't use grok", "")
+                .replace("dont use grok", "")
+                .replace("do not use grok", "")
+                .replace("don't ask grok", "")
+                .replace("dont ask grok", "")
+                .replace("do not ask grok", "")
+                .replace("without grok", "")
+                .replace("no grok", "")
+                .trim()
+            if (rest.isBlank()) return ParsedCommand(ParsedCommand.Kind.SKIP_GROK)
+            return ParsedCommand(ParsedCommand.Kind.RESEARCH, rest)
+        }
+        if (text.startsWith("ask grok ") || text.startsWith("use grok ") || text.startsWith("ring grok ")) {
             return ParsedCommand(ParsedCommand.Kind.ASK_GROK, text.substringAfter("grok ").trim())
+        }
+        if (text.startsWith("follow the plan ") || text.startsWith("follow grok ")) {
+            return ParsedCommand(ParsedCommand.Kind.FOLLOW_PLAN, text.substringAfter(" ").trim())
         }
         if (text.startsWith("daily rules ") || text.startsWith("todays rules ") || text.startsWith("today's rules ")) {
             return ParsedCommand(ParsedCommand.Kind.DAILY_RULES, text.substringAfter("rules ").trim())

@@ -8,7 +8,10 @@ import uk.pixelinteractor.app.music.MusicRecommender
 import uk.pixelinteractor.app.net.NetworkCheck
 import uk.pixelinteractor.app.net.PageFetch
 import uk.pixelinteractor.app.research.GrokClient
+import uk.pixelinteractor.app.research.GrokGate
 import uk.pixelinteractor.app.research.OfflineJudge
+import uk.pixelinteractor.app.store.DayPlan
+import uk.pixelinteractor.app.youtube.YouTubeLinks
 import uk.pixelinteractor.app.speech.BritishTts
 import uk.pixelinteractor.app.store.LinkNote
 import uk.pixelinteractor.app.store.ResearchSession
@@ -196,11 +199,29 @@ class PhaseTwo(
                 true
             }
             ParsedCommand.Kind.RESEARCH -> {
-                startResearch(command.argument.ifBlank { raw })
+                startResearch(command.argument.ifBlank { raw }, raw)
                 true
             }
             ParsedCommand.Kind.ASK_GROK -> {
-                askGrok(command.argument.ifBlank { raw })
+                store.setSkipGrokToday(false)
+                askGrok(command.argument.ifBlank { raw }.ifBlank { heldRequest() }, force = true)
+                true
+            }
+            ParsedCommand.Kind.SKIP_GROK -> {
+                store.setSkipGrokToday(true)
+                say("I will not ring Grok for the rest of today, unless you ask Grok again. I will continue from saved notes.")
+                true
+            }
+            ParsedCommand.Kind.FOLLOW_PLAN -> {
+                followPlan(service)
+                true
+            }
+            ParsedCommand.Kind.YOUTUBE_SEARCH -> {
+                youtubeWithPlan(command.argument, raw)
+                true
+            }
+            ParsedCommand.Kind.YOUTUBE_LINK -> {
+                youtubeLinkWithPlan(command.argument.ifBlank { raw }, raw)
                 true
             }
             ParsedCommand.Kind.LOST_REROUTE -> {
@@ -262,7 +283,7 @@ class PhaseTwo(
                 true
             }
             ParsedCommand.Kind.DOWNLOAD_PAGE -> {
-                downloadPage(command.argument.ifBlank { raw }, service)
+                downloadPage(command.argument.ifBlank { raw }, service, raw)
                 true
             }
             ParsedCommand.Kind.OPEN_DOWNLOADS -> {
@@ -312,7 +333,14 @@ class PhaseTwo(
         return nextInSession(null)
     }
 
-    fun researchActive(): Boolean = store.activeSession() != null || store.snapshot().readingText.isNotBlank()
+    fun researchActive(): Boolean = store.activeSession() != null || store.snapshot().readingText.isNotBlank() || store.todayPlan() != null
+
+    fun speakHeldPlan() {
+        val plan = store.todayPlan() ?: return
+        val next = plan.instructions.getOrNull(plan.instructionIndex).orEmpty()
+        val extra = if (next.isNotBlank()) " Next instruction: $next." else ""
+        say("Today's Grok plan is held. ${plan.nudge}$extra")
+    }
 
     fun onApp(pkg: String) {
         if (pkg.isBlank() || pkg == context.packageName) return
@@ -320,47 +348,45 @@ class PhaseTwo(
         store.journal("app", pkg)
     }
 
-    private fun startResearch(criteria: String) {
-        val opinion = OfflineJudge.opinion(criteria)
-        say("$opinion I am making a shortlist.")
+    private fun startResearch(criteria: String, raw: String) {
+        val skip = shouldSkipGrok(raw)
+        if (skip) {
+            say("You asked me not to ring Grok. I will make the shortlist from saved notes.")
+            finishLocalResearch(criteria, "You asked me not to ring Grok. This shortlist uses saved notes and a small starter catalogue.")
+            return
+        }
+        say("I am ringing Grok for this research, unless you say don't.")
         background {
-            val online = NetworkCheck.online(context)
+            val plan = ringGrokForPlan(criteria)
             val saved = store.snapshot().items + store.snapshot().downloads
-            var items = OfflineJudge.shortlist(criteria, saved, 8)
-            var sourceNote = "This shortlist uses saved notes and a small starter catalogue."
-            if (online) {
+            var items = plan?.items.orEmpty()
+            var sourceNote = when {
+                plan != null -> "Grok gave a nudge, and I am holding today's plan. ${plan.nudge}"
+                !store.hasGrokKey() -> "No Grok key is stored. I continued from saved notes."
+                !NetworkCheck.online(context) -> "There is no network, so I cannot ring Grok. I continued from saved notes."
+                else -> "Grok did not return a plan. I continued from saved notes."
+            }
+            if (items.isEmpty()) {
+                items = OfflineJudge.shortlist(criteria, saved, 8)
+            }
+            if (NetworkCheck.online(context) && plan == null) {
                 val search = PageFetch.searchDuckDuckGo("$criteria accessible screen reader")
                 if (search.ok) {
                     val hits = PageFetch.parseSearchHits(search.text, 8).map {
                         ShortItem(it.first, "Found on the web for your criteria. I have not fully read this page yet.", it.second, "web")
                     }
-                    if (hits.isNotEmpty()) {
-                        items = (hits + items).distinctBy { it.title.lowercase() }.take(8)
-                        sourceNote = "This shortlist uses a web search plus saved notes."
-                    }
-                } else {
-                    sourceNote = "The web search failed. ${search.error} I used saved notes instead."
+                    if (hits.isNotEmpty()) items = (hits + items).distinctBy { it.title.lowercase() }.take(8)
                 }
-                if (store.hasGrokKey()) {
-                    val grok = GrokClient.ask(
-                        store.grokKey(),
-                        "Give 5 to 8 snappy accessible recommendations for: $criteria. One line each. Include a URL if you know a real one."
-                    )
-                    if (grok.ok) {
-                        sourceNote += " Grok added reasoning."
-                        store.journal("grok", grok.text.take(200))
-                    }
-                }
-            } else {
-                sourceNote = "No network. I did not search the internet. I used saved notes and the starter catalogue."
             }
+            if (plan != null) holdPlan(plan, items)
             val session = ResearchSession(
                 id = UUID.randomUUID().toString(),
-                discipline = disciplineOf(criteria),
-                criteria = criteria,
+                discipline = plan?.discipline ?: disciplineOf(criteria),
+                criteria = plan?.criteria ?: criteria,
                 items = items.take(10).ifEmpty {
-                    listOf(ShortItem("No strong match", "Say ask Grok if you later add a key, or save notes as we go.", "", "local"))
-                }
+                    listOf(ShortItem("No strong match", "Save notes as we go, or add a Grok key later.", "", "local"))
+                },
+                notes = plan?.nudge.orEmpty()
             )
             store.saveSession(session)
             store.addTrail(criteria)
@@ -369,7 +395,28 @@ class PhaseTwo(
                 showShortlist(session.items, !sandbox())
                 val spoken = session.items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
                 val mode = if (sandbox()) "Sandbox mode, so this list is voice only." else "The list is at the top of the Watson screen for TalkBack."
-                say("$sourceNote $mode $spoken Say choose this one, or next one.")
+                val held = if (plan != null) " The plan is stored for today. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
+                say("$sourceNote $mode $spoken$held")
+            }
+        }
+    }
+
+    private fun finishLocalResearch(criteria: String, sourceNote: String) {
+        background {
+            val saved = store.snapshot().items + store.snapshot().downloads
+            val items = OfflineJudge.shortlist(criteria, saved, 8)
+            val session = ResearchSession(
+                id = UUID.randomUUID().toString(),
+                discipline = disciplineOf(criteria),
+                criteria = criteria,
+                items = items
+            )
+            store.saveSession(session)
+            store.addTrail(criteria)
+            main.post {
+                showShortlist(session.items, !sandbox())
+                val spoken = session.items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
+                say("$sourceNote $spoken")
             }
         }
     }
@@ -406,28 +453,53 @@ class PhaseTwo(
         store.saveSession(session)
         showShortlist(session.items, !sandbox())
         val item = session.items.getOrNull(session.index)
-        say("Carrying on with ${session.discipline}. ${session.criteria}. ${item?.title.orEmpty()}. ${item?.summary.orEmpty()}")
+        val plan = store.todayPlan()
+        val held = if (plan != null) " Today's plan is still held. ${plan.nudge}" else ""
+        say("Carrying on with ${session.discipline}. ${session.criteria}. ${item?.title.orEmpty()}. ${item?.summary.orEmpty()}$held")
     }
 
-    private fun askGrok(prompt: String) {
+    private fun askGrok(prompt: String, force: Boolean) {
+        if (!force && shouldSkipGrok(prompt)) {
+            say("You asked me not to ring Grok. I will continue from saved notes.")
+            finishLocalResearch(prompt, "Saved notes only.")
+            return
+        }
         if (!store.hasGrokKey()) {
             say("No Grok key is stored. You can enter one later on the Watson screen. Meanwhile I will reason from saved notes. ${OfflineJudge.opinion(prompt)}")
             val notes = store.snapshot().notes.map { it.text } + store.snapshot().items.map { it.title + " " + it.notes }
             val pertinent = OfflineJudge.pertinence(prompt, notes)
             if (pertinent.isNotEmpty()) say(pertinent.joinToString(" "))
+            store.todayPlan()?.let { holdPlan(it, it.items) }
             return
         }
         if (!NetworkCheck.online(context)) {
             say("There is no network, so I cannot ring Grok. I will use saved notes and downloads.")
-            openDownloadsFallback()
+            store.todayPlan()?.let { plan ->
+                holdPlan(plan, plan.items)
+                say("Today's earlier plan is still held. ${plan.nudge}")
+            } ?: openDownloadsFallback()
             return
         }
         say("Asking Grok.")
         background {
-            val reply = GrokClient.ask(store.grokKey(), prompt)
+            val plan = ringGrokForPlan(prompt)
             main.post {
-                if (reply.ok) say(reply.text.take(900))
-                else say("${reply.error} ${OfflineJudge.opinion(prompt)}")
+                if (plan == null) {
+                    say("Grok did not return a plan. ${OfflineJudge.opinion(prompt)}")
+                    return@post
+                }
+                holdPlan(plan, plan.items)
+                val session = ResearchSession(
+                    id = store.activeSession()?.id ?: UUID.randomUUID().toString(),
+                    discipline = plan.discipline,
+                    criteria = plan.criteria,
+                    items = plan.items.ifEmpty { store.activeSession()?.items.orEmpty() },
+                    notes = plan.nudge
+                )
+                if (session.items.isNotEmpty()) store.saveSession(session)
+                showShortlist(session.items, !sandbox())
+                val spoken = session.items.mapIndexed { i, item -> "${i + 1}. ${item.title}. ${item.summary}" }.joinToString(" ")
+                say("${plan.nudge} I am holding today's plan. $spoken Say follow the plan if you want the next instruction.")
             }
         }
     }
@@ -435,17 +507,18 @@ class PhaseTwo(
     private fun lost(raw: String) {
         saveWhereWeWereQuiet()
         store.journal("lost", raw)
-        if (store.hasGrokKey() && NetworkCheck.online(context)) {
+        if (!shouldSkipGrok(raw) && store.hasGrokKey() && NetworkCheck.online(context)) {
             say("You are in ${store.snapshot().lastPlace.ifBlank { "this research" }}. I kept the journal and position. Asking Grok for a broad plan.")
             background {
-                val reply = GrokClient.ask(
-                    store.grokKey(),
+                val plan = ringGrokForPlan(
                     "The user is lost and wants a broad plan to save the research day, then switch topic. Current place: ${store.snapshot().lastPlace}. Journal: ${store.journalFor(store.today()).takeLast(6).joinToString { it.text }}"
                 )
                 main.post {
-                    if (reply.ok) say(reply.text.take(900))
-                    else {
-                        say(reply.error)
+                    if (plan != null) {
+                        holdPlan(plan, plan.items)
+                        say("${plan.nudge} I am holding the new plan for today.")
+                    } else {
+                        say("Grok did not return a plan.")
                         openDownloadsFallback()
                     }
                 }
@@ -557,9 +630,18 @@ class PhaseTwo(
             say("There is no network, so I cannot research known issues online. Strategy from the phone: ${KnownIssues.localAdvice(app, labels)} $lastTrouble")
             return
         }
+        if (shouldSkipGrok("")) {
+            say("You asked me not to ring Grok. Strategy from the phone: ${KnownIssues.localAdvice(app, labels)}")
+            return
+        }
         background {
+            val plan = ringGrokForPlan("App trouble in $app. Screen replica: $lastTrouble. OCR: $ocr. Give a strategy Watson can follow.")
             val search = PageFetch.searchDuckDuckGo("$app accessibility TalkBack known issues")
             main.post {
+                if (plan != null) {
+                    holdPlan(plan, plan.items)
+                    say("${plan.nudge} I am holding today's instructions for this app trouble.")
+                }
                 if (search.ok) {
                     val hits = PageFetch.parseSearchHits(search.text, 3)
                     if (hits.isEmpty()) say("I searched, but found no clear known-issue page. Strategy: map the page, jump to content, and tell me the control you want.")
@@ -586,7 +668,7 @@ class PhaseTwo(
         say("Saved a list of ${saved.links.size} links with notes.")
     }
 
-    private fun downloadPage(raw: String, service: WatsonAccessibilityService?) {
+    private fun downloadPage(raw: String, service: WatsonAccessibilityService?, spoken: String) {
         val url = Regex("""https?://\S+""").find(raw)?.value
             ?: service?.guessUrl()
             ?: if (raw.contains("gutenberg", true)) "https://www.gutenberg.org/" else ""
@@ -598,7 +680,29 @@ class PhaseTwo(
             say("There is no network, so I cannot download that page.")
             return
         }
+        if (!shouldSkipGrok(spoken)) {
+            say("I am ringing Grok before saving this page.")
+            background {
+                val plan = ringGrokForPlan("The user wants to download or read this page: $url. Request: $raw")
+                main.post {
+                    if (plan != null) {
+                        holdPlan(plan, plan.items)
+                        say(plan.nudge)
+                    } else if (!store.hasGrokKey()) {
+                        say("No Grok key is stored. I will still save the page.")
+                    } else {
+                        say("Grok did not return a plan. I will still save the page.")
+                    }
+                    fetchAndRead(url)
+                }
+            }
+            return
+        }
         say("Saving the page for offline reading.")
+        fetchAndRead(url)
+    }
+
+    private fun fetchAndRead(url: String) {
         background {
             val fetched = PageFetch.get(url)
             main.post {
@@ -613,6 +717,152 @@ class PhaseTwo(
                 beginReading(title, text)
             }
         }
+    }
+
+    private fun youtubeWithPlan(query: String, raw: String) {
+        if (query.isBlank()) {
+            say("Say search YouTube for, then the words. I open the search by link. I do not press YouTube buttons.")
+            return
+        }
+        if (shouldSkipGrok(raw)) {
+            openHeldUrl(YouTubeLinks.searchUrl(query), "Opening a YouTube search by link.")
+            return
+        }
+        say("I am ringing Grok for this YouTube search.")
+        background {
+            val plan = ringGrokForPlan("YouTube search by link only, no button pressing and no watch history: $query")
+            main.post {
+                if (plan != null) {
+                    holdPlan(plan, plan.items)
+                    say(plan.nudge)
+                } else if (!store.hasGrokKey()) {
+                    say("No Grok key is stored. I will open the YouTube search from your words.")
+                } else if (!NetworkCheck.online(context)) {
+                    say("There is no network, so I cannot ring Grok. I will open the YouTube search from your words.")
+                }
+                openHeldUrl(YouTubeLinks.searchUrl(query), "Opening a YouTube search by link.")
+            }
+        }
+    }
+
+    private fun youtubeLinkWithPlan(raw: String, spoken: String) {
+        if (shouldSkipGrok(spoken)) {
+            openYoutubeDirect(raw)
+            return
+        }
+        say("I am ringing Grok before opening YouTube.")
+        background {
+            val plan = ringGrokForPlan("Open this YouTube request by link only. Do not claim watch history: $raw")
+            main.post {
+                if (plan != null) {
+                    holdPlan(plan, plan.items)
+                    say(plan.nudge)
+                } else if (!store.hasGrokKey()) {
+                    say("No Grok key is stored. I will open the link from your words.")
+                } else if (!NetworkCheck.online(context)) {
+                    say("There is no network, so I cannot ring Grok.")
+                }
+                openYoutubeDirect(raw)
+            }
+        }
+    }
+
+    private fun openYoutubeDirect(raw: String) {
+        YouTubeLinks.playlistUrl(raw)?.let {
+            openHeldUrl(it, "Opening a YouTube playlist by link.")
+            return
+        }
+        YouTubeLinks.videoUrl(raw)?.let {
+            openHeldUrl(it, "Opening a YouTube video by link.")
+            return
+        }
+        val query = raw.removePrefix("play ").trim()
+        if (query.isNotBlank() && !query.contains("http")) {
+            openHeldUrl(YouTubeLinks.searchUrl(query), "Opening a YouTube search by link.")
+            return
+        }
+        say("Give me a YouTube search, a video link, or a playlist link. I do not press YouTube buttons, and I cannot read watch history.")
+    }
+
+    private fun followPlan(service: WatsonAccessibilityService?) {
+        val plan = store.todayPlan()
+        if (plan == null) {
+            say("No Grok plan is held for today.")
+            return
+        }
+        val instruction = plan.instructions.getOrNull(plan.instructionIndex)
+            ?: plan.steps.getOrNull(plan.instructionIndex)
+        if (instruction.isNullOrBlank()) {
+            val item = plan.items.getOrNull(plan.instructionIndex) ?: store.activeSession()?.items?.firstOrNull()
+            if (item != null && item.url.isNotBlank()) {
+                openHeldUrl(item.url, "Following today's plan. Opening ${item.title}.")
+            } else {
+                say("Today's plan has no further instruction I can follow. ${plan.nudge}")
+            }
+            return
+        }
+        store.saveDayPlan(plan.copy(instructionIndex = plan.instructionIndex + 1))
+        val lower = instruction.lowercase()
+        val url = Regex("""https?://\S+""").find(instruction)?.value
+        when {
+            url != null -> openHeldUrl(url, "Following today's plan. $instruction")
+            lower.contains("youtube") -> {
+                val query = instruction.substringAfter("for", instruction).trim()
+                openHeldUrl(YouTubeLinks.searchUrl(query.ifBlank { plan.criteria }), "Following today's plan. Opening a YouTube search by link.")
+            }
+            lower.contains("save") -> say("Following today's plan. $instruction Say save this if you want the current page kept.")
+            lower.contains("read") -> {
+                val item = plan.items.firstOrNull()
+                if (item != null && item.url.isNotBlank()) openHeldUrl(item.url, "Following today's plan. Opening ${item.title}.")
+                else say("Following today's plan. $instruction")
+            }
+            else -> {
+                say("Following today's plan. $instruction")
+                if (service == null) {
+                    // Spoken instruction held even if the accessibility service is off.
+                }
+            }
+        }
+    }
+
+    private fun shouldSkipGrok(raw: String): Boolean {
+        if (GrokGate.asksAgain(raw)) {
+            store.setSkipGrokToday(false)
+            return false
+        }
+        return GrokGate.refuses(raw) || store.skipGrokToday()
+    }
+
+    private fun ringGrokForPlan(prompt: String): DayPlan? {
+        if (!store.hasGrokKey() || !NetworkCheck.online(context)) return null
+        val (reply, plan) = GrokClient.askPlan(store.grokKey(), prompt, store.today())
+        if (!reply.ok || plan == null) return null
+        store.journal("grok", plan.nudge.take(200))
+        return plan
+    }
+
+    private fun holdPlan(plan: DayPlan, items: List<ShortItem>) {
+        val held = plan.copy(items = items.ifEmpty { plan.items }, day = store.today())
+        store.saveDayPlan(held)
+        if (held.items.isNotEmpty()) {
+            store.saveSession(
+                ResearchSession(
+                    id = store.activeSession()?.id ?: UUID.randomUUID().toString(),
+                    discipline = held.discipline,
+                    criteria = held.criteria,
+                    items = held.items,
+                    notes = held.nudge
+                )
+            )
+        }
+    }
+
+    private fun heldRequest(): String {
+        return store.todayPlan()?.request ?: store.activeSession()?.criteria ?: "Continue today's research."
+    }
+
+    private fun openHeldUrl(url: String, spoken: String) {
+        openUrl(url, spoken)
     }
 
     private fun beginReading(title: String, text: String) {

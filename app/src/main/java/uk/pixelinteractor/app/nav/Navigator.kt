@@ -140,7 +140,10 @@ class Navigator(
                 else if (service.openRecents()) say("App switcher.")
                 else say("Android refused the app switcher action.")
             }
-            ParsedCommand.Kind.WHATS_THE_PLAN -> plan(service)
+            ParsedCommand.Kind.WHATS_THE_PLAN -> {
+                plan(service)
+                phaseTwo?.speakHeldPlan()
+            }
             ParsedCommand.Kind.SANDBOX -> {
                 if (TalkBackState.isTalkBackOn(context)) {
                     say("Sandbox mode needs TalkBack off. I cannot switch TalkBack off. Turn it off yourself, then say what's the plan.")
@@ -227,8 +230,16 @@ class Navigator(
             ParsedCommand.Kind.PREVIOUS_TEXT_BOX -> returnToBox(service, null)
             ParsedCommand.Kind.NAMED_TEXT_BOX -> returnToBox(service, command.argument)
             ParsedCommand.Kind.REPLACE_WORD -> applyReplace(command.argument)
-            ParsedCommand.Kind.YOUTUBE_SEARCH -> openYouTubeSearch(command.argument)
-            ParsedCommand.Kind.YOUTUBE_LINK -> openYouTubeLink(command.argument.ifBlank { raw })
+            ParsedCommand.Kind.YOUTUBE_SEARCH -> {
+                if (phaseTwo?.handle(command, raw.ifBlank { command.argument }, service) != true) {
+                    openYouTubeSearch(command.argument)
+                }
+            }
+            ParsedCommand.Kind.YOUTUBE_LINK -> {
+                if (phaseTwo?.handle(command, raw.ifBlank { command.argument }, service) != true) {
+                    openYouTubeLink(command.argument.ifBlank { raw })
+                }
+            }
             ParsedCommand.Kind.YOUTUBE_REFUSED ->
                 say("I open YouTube searches, videos, and playlists by link only. I do not open History or Library, I do not press YouTube buttons, and I cannot read watch history.")
             ParsedCommand.Kind.REMEMBER -> say(details.remember(command.argument))
@@ -514,7 +525,7 @@ class Navigator(
     }
 
     private fun commandList(): String {
-        return "Say what's the plan, app switcher, back out, next one, skip this, stay here, read again, mark it, take me home, next page, jump forward, jump back, map the page, jump to content, fill the form, confirmed, stop dictating, please go back to the previous text box, search YouTube for, acrobat mode, save this, save this position, I'm in trouble with an app, take a note, day journal, recommend music, find a good introduction to, choose this one, save where we were, carry on with that research, I'm lost, list voices, go to sleep, or wake up."
+        return "Say what's the plan, app switcher, back out, next one, skip this, stay here, read again, mark it, take me home, next page, jump forward, jump back, map the page, jump to content, fill the form, confirmed, stop dictating, please go back to the previous text box, search YouTube for, acrobat mode, save this, save this position, I'm in trouble with an app, take a note, day journal, recommend music, find a good introduction to, choose this one, save where we were, carry on with that research, ring Grok, don't ring Grok, follow the plan, I'm lost, list voices, go to sleep, or wake up."
     }
 
     private fun storeAcrobat(): Boolean {

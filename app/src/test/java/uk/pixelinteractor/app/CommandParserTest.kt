@@ -8,8 +8,12 @@ import uk.pixelinteractor.app.nav.CommandParser
 import uk.pixelinteractor.app.nav.ParsedCommand
 import uk.pixelinteractor.app.profile.FieldMatcher
 import uk.pixelinteractor.app.research.GrokClient
+import uk.pixelinteractor.app.research.GrokGate
+import uk.pixelinteractor.app.research.GrokPlanParser
 import uk.pixelinteractor.app.research.OfflineJudge
+import uk.pixelinteractor.app.store.DayPlan
 import uk.pixelinteractor.app.store.SavedItem
+import uk.pixelinteractor.app.store.ShortItem
 import uk.pixelinteractor.app.store.StoreCodec
 import uk.pixelinteractor.app.store.StoreState
 import uk.pixelinteractor.app.store.UnsavedLike
@@ -79,6 +83,15 @@ class CommandParserTest {
         assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("find a really good accessible introduction to C++").kind)
         assertEquals(ParsedCommand.Kind.SCREEN_READER_REFUSED, CommandParser.parse("full screen reader").kind)
         assertEquals(ParsedCommand.Kind.YOUTUBE_REFUSED, CommandParser.parse("open youtube history").kind)
+        assertEquals(ParsedCommand.Kind.ASK_GROK, CommandParser.parse("ring grok").kind)
+        assertEquals(ParsedCommand.Kind.ASK_GROK, CommandParser.parse("ring grok about accessible C++").kind)
+        assertEquals("about accessible c++", CommandParser.parse("ring grok about accessible C++").argument)
+        assertEquals(ParsedCommand.Kind.SKIP_GROK, CommandParser.parse("don't ring Grok").kind)
+        assertEquals(ParsedCommand.Kind.SKIP_GROK, CommandParser.parse("don't use Grok").kind)
+        assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("find a C++ introduction don't ring Grok").kind)
+        assertEquals(ParsedCommand.Kind.FOLLOW_PLAN, CommandParser.parse("follow the plan").kind)
+        assertEquals(true, GrokGate.refuses("don't ring Grok"))
+        assertEquals(true, GrokGate.asksAgain("ring grok about history"))
     }
 
     @Test
@@ -92,6 +105,30 @@ class CommandParserTest {
         val decoded = StoreCodec.decode(encoded)
         assertEquals("LearnCpp", decoded.items.first().title)
         assertEquals("a video", decoded.unsavedLike?.title)
+        val planEncoded = StoreCodec.encode(
+            StoreState(
+                dayPlan = DayPlan(
+                    day = "2026-12-27",
+                    request = "C++",
+                    nudge = "Start with a text tutorial.",
+                    discipline = "programming",
+                    criteria = "accessible C++",
+                    items = listOf(ShortItem("LearnCpp", "Text first", "https://www.learncpp.com/", "grok")),
+                    instructions = listOf("Open https://www.learncpp.com/")
+                )
+            )
+        )
+        val planDecoded = StoreCodec.decode(planEncoded)
+        assertEquals("Start with a text tutorial.", planDecoded.dayPlan?.nudge)
+        assertEquals("LearnCpp", planDecoded.dayPlan?.items?.first()?.title)
+        val parsed = GrokPlanParser.parse(
+            """{"nudge":"Use a text course.","discipline":"programming","criteria":"C++","items":[{"title":"LearnCpp","summary":"Clear headings","url":"https://www.learncpp.com/"}],"steps":["Open the tutorial"],"instructions":["Open https://www.learncpp.com/"]}""",
+            "C++",
+            "2026-12-27"
+        )
+        assertEquals("Use a text course.", parsed.nudge)
+        assertEquals("LearnCpp", parsed.items.first().title)
+        assertEquals("Open https://www.learncpp.com/", parsed.instructions.first())
         val list = OfflineJudge.shortlist(
             "accessible introduction to C++",
             decoded.items,
@@ -110,5 +147,9 @@ class CommandParserTest {
         val reply = GrokClient.ask("", "rank these notes")
         assertEquals(false, reply.ok)
         assertTrue(reply.error.contains("No Grok key"))
+        assertEquals("grok-2-latest", GrokClient.MODEL)
+        val planReply = GrokClient.askPlan("", "rank these notes", "2026-12-27")
+        assertEquals(false, planReply.first.ok)
+        assertEquals(null, planReply.second)
     }
 }

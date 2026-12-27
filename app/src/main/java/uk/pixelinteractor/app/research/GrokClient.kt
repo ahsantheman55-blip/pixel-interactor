@@ -2,34 +2,58 @@ package uk.pixelinteractor.app.research
 
 import org.json.JSONArray
 import org.json.JSONObject
+import uk.pixelinteractor.app.store.DayPlan
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
  * Optional online reasoning. The API key is never built into the app.
  * Without a key, or without a network, callers must use the local fallback.
+ *
+ * Model name stays grok-2-latest, the name already used in 0.3.0.
  */
 object GrokClient {
+    const val MODEL = "grok-2-latest"
     private const val ENDPOINT = "https://api.x.ai/v1/chat/completions"
-    private const val MODEL = "grok-2-latest"
 
     data class Reply(val ok: Boolean, val text: String, val error: String = "")
 
     fun ask(apiKey: String, prompt: String, timeoutMs: Int = 25000): Reply {
+        return complete(apiKey, prompt, structured = false, timeoutMs)
+    }
+
+    fun askPlan(apiKey: String, prompt: String, day: String, timeoutMs: Int = 25000): Pair<Reply, DayPlan?> {
+        val reply = complete(apiKey, prompt, structured = true, timeoutMs)
+        if (!reply.ok) return reply to null
+        return reply to GrokPlanParser.parse(reply.text, prompt, day)
+    }
+
+    private fun complete(apiKey: String, prompt: String, structured: Boolean, timeoutMs: Int): Reply {
         if (apiKey.isBlank()) {
             return Reply(false, "", "No Grok key is stored. Watson can still reason from saved notes.")
         }
         return try {
+            val system = if (structured) {
+                """
+                You help a blind British screen-reader user. Be concise, practical, and honest about limits.
+                Prefer accessible sources. Never invent that you opened a page.
+                Reply with JSON only, no markdown, using this shape:
+                {"nudge":"one or two sentences of reasoning","discipline":"short name","criteria":"the request",
+                "items":[{"title":"...","summary":"snappy summary","url":"https://... or empty"}],
+                "steps":["short step"],
+                "instructions":["what Watson should do next, such as open a URL, search YouTube by link, save a page, or read an item"]}
+                Give 5 to 10 items when the topic allows, fewer for a small topic.
+                Instructions must be things a phone navigator can try: open a URL, YouTube search by link, save, read, or speak a next step.
+                """.trimIndent()
+            } else {
+                "You help a blind British screen-reader user. Be concise, practical, and honest about limits. Prefer accessible sources. Never invent that you opened a page."
+            }
             val body = JSONObject()
                 .put("model", MODEL)
                 .put(
                     "messages",
                     JSONArray()
-                        .put(
-                            JSONObject()
-                                .put("role", "system")
-                                .put("content", "You help a blind British screen-reader user. Be concise, practical, and honest about limits. Prefer accessible sources. Never invent that you opened a page.")
-                        )
+                        .put(JSONObject().put("role", "system").put("content", system))
                         .put(JSONObject().put("role", "user").put("content", prompt))
                 )
             val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {

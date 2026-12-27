@@ -28,6 +28,9 @@ object StoreCodec {
         root.put("readingText", state.readingText)
         root.put("readingIndex", state.readingIndex)
         root.put("acrobat", state.acrobat)
+        root.put("skipGrokToday", state.skipGrokToday)
+        root.put("skipGrokDay", state.skipGrokDay)
+        state.dayPlan?.let { root.put("dayPlan", dayPlanJson(it)) }
         return root.toString()
     }
 
@@ -59,7 +62,10 @@ object StoreCodec {
             readingTitle = root.optString("readingTitle"),
             readingText = root.optString("readingText"),
             readingIndex = root.optInt("readingIndex"),
-            acrobat = root.optBoolean("acrobat")
+            acrobat = root.optBoolean("acrobat"),
+            skipGrokToday = root.optBoolean("skipGrokToday"),
+            skipGrokDay = root.optString("skipGrokDay"),
+            dayPlan = root.optJSONObject("dayPlan")?.let { dayPlanFrom(it) }
         )
     }
 
@@ -158,6 +164,47 @@ object StoreCodec {
         )
     }
 
+    private fun dayPlanJson(plan: DayPlan): JSONObject {
+        val items = JSONArray()
+        plan.items.forEach {
+            items.put(
+                JSONObject().put("title", it.title).put("summary", it.summary)
+                    .put("url", it.url).put("source", it.source)
+            )
+        }
+        return JSONObject()
+            .put("day", plan.day)
+            .put("request", plan.request)
+            .put("nudge", plan.nudge)
+            .put("discipline", plan.discipline)
+            .put("criteria", plan.criteria)
+            .put("items", items)
+            .put("steps", JSONArray(plan.steps))
+            .put("instructions", JSONArray(plan.instructions))
+            .put("instructionIndex", plan.instructionIndex)
+            .put("raw", plan.raw)
+            .put("savedAt", plan.savedAt)
+    }
+
+    private fun dayPlanFrom(o: JSONObject): DayPlan {
+        val items = o.optJSONArray("items").mapObjects {
+            ShortItem(it.optString("title"), it.optString("summary"), it.optString("url"), it.optString("source").ifBlank { "grok" })
+        }
+        return DayPlan(
+            day = o.optString("day"),
+            request = o.optString("request"),
+            nudge = o.optString("nudge"),
+            discipline = o.optString("discipline"),
+            criteria = o.optString("criteria"),
+            items = items,
+            steps = o.optJSONArray("steps").stringList(),
+            instructions = o.optJSONArray("instructions").stringList(),
+            instructionIndex = o.optInt("instructionIndex"),
+            raw = o.optString("raw"),
+            savedAt = o.optLong("savedAt")
+        )
+    }
+
     private fun JSONArray?.stringList(): List<String> {
         if (this == null) return emptyList()
         return (0 until length()).map { optString(it) }.filter { it.isNotBlank() }
@@ -189,5 +236,8 @@ data class StoreState(
     val readingTitle: String = "",
     val readingText: String = "",
     val readingIndex: Int = 0,
-    val acrobat: Boolean = false
+    val acrobat: Boolean = false,
+    val skipGrokToday: Boolean = false,
+    val skipGrokDay: String = "",
+    val dayPlan: DayPlan? = null
 )
