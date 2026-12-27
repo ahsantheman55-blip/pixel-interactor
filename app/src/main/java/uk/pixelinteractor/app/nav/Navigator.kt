@@ -20,7 +20,8 @@ class Navigator(
     private val haptics: Haptics,
     private val details: KnownDetails,
     private val setStatus: (String) -> Unit,
-    private val onSleepChanged: (Boolean) -> Unit
+    private val onSleepChanged: (Boolean) -> Unit,
+    private val phaseTwo: PhaseTwo? = null
 ) {
     var awake: Boolean = true
         private set
@@ -55,6 +56,7 @@ class Navigator(
         } else {
             say("Watson. Listening. TalkBack can stay on. Say what's the plan, or a command.")
         }
+        phaseTwo?.onApp("watson opened")
     }
 
     fun onHeard(raw: String) {
@@ -109,7 +111,13 @@ class Navigator(
                 dialog = Dialog.IDLE
                 return
             }
-            Dialog.IDLE -> handle(CommandParser.parse(raw), raw)
+            Dialog.IDLE -> {
+                if (phaseTwo?.noteCapture == true || phaseTwo?.rulesCapture == true) {
+                    phaseTwo.handle(CommandParser.parse(raw), raw, WatsonAccessibilityService.instance)
+                    return
+                }
+                handle(CommandParser.parse(raw), raw)
+            }
         }
     }
 
@@ -150,12 +158,22 @@ class Navigator(
             }
             ParsedCommand.Kind.NEXT_ONE -> {
                 if (service?.stayHere == true) say("Staying here.")
-                else if (service == null) needService()
+                else if (phaseTwo?.remindIfUnsaved() == true) {
+                    // Reminder spoken. Stay on this item until he saves or says next one again.
+                } else if (phaseTwo?.nextInSession(service) == true) {
+                    // Research or saved reading advanced.
+                } else if (storeAcrobat() && service != null) {
+                    say(service.acrobatJump("long jump", sandbox))
+                } else if (service == null) needService()
                 else say(service.nextLinkOrField(sandbox))
             }
             ParsedCommand.Kind.SKIP_THIS -> {
                 if (service?.stayHere == true) say("Staying here.")
-                else if (service == null) needService()
+                else if (phaseTwo?.remindIfUnsaved() == true) {
+                    // Reminder spoken.
+                } else if (phaseTwo?.skipInSession() == true) {
+                    // Research skip.
+                } else if (service == null) needService()
                 else say("Skipping. ${service.nextLinkOrField(sandbox)}")
             }
             ParsedCommand.Kind.STAY_HERE -> {
@@ -229,10 +247,21 @@ class Navigator(
             ParsedCommand.Kind.SUBMIT -> submit(service)
             ParsedCommand.Kind.NO -> say("No.")
             ParsedCommand.Kind.UNKNOWN -> {
-                if (looksLikeTypingRequest(command.argument)) {
+                if (phaseTwo?.handle(command, raw.ifBlank { command.argument }, service) == true) {
+                    // Phase 2 handled a loose phrase.
+                } else if (looksLikeTypingRequest(command.argument)) {
                     dialog = Dialog.WAIT_CONFIRM
                     say("What do you want to type? Say confirmed to start.")
+                } else if (looksLikeResearch(command.argument)) {
+                    say("I understood a research request: ${command.argument}.")
+                    phaseTwo?.handle(ParsedCommand(ParsedCommand.Kind.RESEARCH, command.argument), raw, service)
+                        ?: say("I did not catch a command. Say what can you do.")
                 } else {
+                    say("I did not catch a command. Say what can you do.")
+                }
+            }
+            else -> {
+                if (phaseTwo?.handle(command, raw, service) != true) {
                     say("I did not catch a command. Say what can you do.")
                 }
             }
@@ -261,7 +290,8 @@ class Navigator(
         val extra = if (youtube) {
             " YouTube is open. I can open a search, video, or playlist by link. I do not press YouTube buttons."
         } else ""
-        say("What's the plan? $map$extra")
+        val acrobat = if (storeAcrobat()) " Acrobat mode is on." else " Say acrobat mode for long jumps while TalkBack reads."
+        say("What's the plan? $map$extra$acrobat")
         if (service.nodes().any { it.editable }) {
             say("If this is a form, say fill the form. For a text box, I can ask what you want to type.")
         }
@@ -484,7 +514,20 @@ class Navigator(
     }
 
     private fun commandList(): String {
-        return "Say what's the plan, app switcher, back out, next one, skip this, stay here, read again, mark it, take me home, next page, jump forward, jump back, map the page, jump to content, fill the form, confirmed, stop dictating, please go back to the previous text box, search YouTube for, go to sleep, or wake up."
+        return "Say what's the plan, app switcher, back out, next one, skip this, stay here, read again, mark it, take me home, next page, jump forward, jump back, map the page, jump to content, fill the form, confirmed, stop dictating, please go back to the previous text box, search YouTube for, acrobat mode, save this, save this position, I'm in trouble with an app, take a note, day journal, recommend music, find a good introduction to, choose this one, save where we were, carry on with that research, I'm lost, list voices, go to sleep, or wake up."
+    }
+
+    private fun storeAcrobat(): Boolean {
+        return try {
+            uk.pixelinteractor.app.store.WatsonStore(context).snapshot().acrobat
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun looksLikeResearch(text: String): Boolean {
+        return text.contains("research") || text.contains("introduction") || text.contains("shortlist") ||
+            text.contains("accessible") || text.contains("find a")
     }
 
     private fun say(text: String) {

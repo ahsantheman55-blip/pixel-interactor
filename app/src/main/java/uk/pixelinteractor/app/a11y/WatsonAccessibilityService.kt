@@ -3,13 +3,17 @@ package uk.pixelinteractor.app.a11y
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import uk.pixelinteractor.app.profile.FieldMatcher
 import uk.pixelinteractor.app.profile.KnownDetails
+import java.util.concurrent.Executors
 
 class WatsonAccessibilityService : AccessibilityService() {
     companion object {
@@ -23,12 +27,15 @@ class WatsonAccessibilityService : AccessibilityService() {
     var lastFocusedEditable: AccessibilityNodeInfo? = null
         private set
     var onEditableFocused: ((String, Boolean) -> Unit)? = null
+    var onAppChanged: ((String) -> Unit)? = null
     private var lastPromptedLabel: String = ""
     private val editHistory = mutableListOf<EditVisit>()
     var stayHere: Boolean = false
     var documentPercent: Int = 0
         private set
     var linkIndex: Int = 0
+    var acrobatIndex: Int = 0
+    private val screenshotExecutor = Executors.newSingleThreadExecutor()
 
     data class EditVisit(val label: String, val bounds: Rect)
 
@@ -50,7 +57,14 @@ class WatsonAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        event.packageName?.toString()?.let { foregroundPackage = it }
+        event.packageName?.toString()?.let { pkg ->
+            if (pkg.isNotBlank() && pkg != foregroundPackage) {
+                foregroundPackage = pkg
+                onAppChanged?.invoke(pkg)
+            } else if (pkg.isNotBlank()) {
+                foregroundPackage = pkg
+            }
+        }
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
             val source = event.source ?: return
             if (source.isEditable || source.className?.contains("EditText") == true) {
@@ -192,6 +206,128 @@ class WatsonAccessibilityService : AccessibilityService() {
         val item = links[linkIndex]
         item.node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
         return spokenControl(item.label, sandbox)
+    }
+
+    /**
+     * Acrobat jumps move accessibility focus. They do not take over touch,
+     * so TalkBack can keep reading. Watson never switches TalkBack off.
+     */
+    fun acrobatJump(kind: String, sandbox: Boolean): String {
+        val all = nodes()
+        if (all.isEmpty()) return "I cannot read this screen for an acrobat jump."
+        val headings = all.filter { it.heading && it.label.isNotBlank() }
+        val useful = all.filter { it.label.length > 2 && (it.clickable || it.heading || it.editable) }
+        val pool = if (headings.size >= 2) headings else useful.ifEmpty { all }
+        val target = when {
+            kind.contains("back") -> {
+                acrobatIndex = (acrobatIndex - 1).coerceAtLeast(0)
+                pool[acrobatIndex]
+            }
+            kind.contains("somersault") -> {
+                acrobatIndex = pool.lastIndex
+                pool.last()
+            }
+            kind.contains("high") -> {
+                acrobatIndex = (acrobatIndex + 3).coerceAtMost(pool.lastIndex)
+                pool[acrobatIndex]
+            }
+            else -> {
+                acrobatIndex = (acrobatIndex + 2).coerceAtMost(pool.lastIndex)
+                pool[acrobatIndex]
+            }
+        }
+        target.node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        target.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        return "Acrobat jump to ${spokenControl(target.label.ifBlank { "the next control" }, sandbox)}."
+    }
+
+    fun clickFocusedOrNamed(name: String, sandbox: Boolean): String {
+        return tapNamed(name, sandbox)
+    }
+
+    fun guessUrl(): String {
+        val labels = nodes().map { it.label }
+        val hit = labels.firstOrNull { it.contains("http://") || it.contains("https://") || it.contains("www.") }
+        if (hit != null) {
+            val match = Regex("""https?://\S+|www\.\S+""").find(hit)?.value
+            if (match != null) return if (match.startsWith("www.")) "https://$match" else match
+        }
+        return ""
+    }
+
+    fun screenReplica(): String {
+        val all = nodes()
+        if (all.isEmpty()) return "I cannot copy this screen. The other app may hide its controls."
+        val height = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val lines = all.take(18).map { node ->
+            val band = when {
+                node.bounds.centerY() < height / 3 -> "top"
+                node.bounds.centerY() < height * 2 / 3 -> "middle"
+                else -> "bottom"
+            }
+            val role = when {
+                node.password -> "password box"
+                node.editable -> "text box"
+                node.clickable -> "control"
+                node.heading -> "heading"
+                else -> "text"
+            }
+            "$band $role: ${node.label.ifBlank { "unlabelled" }}"
+        }
+        return "Screen replica. ${lines.joinToString(". ")}."
+    }
+
+    fun difficultControls(): String {
+        val all = nodes()
+        val unlabeled = all.filter { it.clickable && it.label.isBlank() }
+        val tiny = all.filter { it.clickable && it.bounds.width() in 1..48 }
+        val bits = mutableListOf<String>()
+        if (unlabeled.isNotEmpty()) bits += "${unlabeled.size} unlabelled controls."
+        if (tiny.isNotEmpty()) bits += "${tiny.size} very small controls."
+        val named = all.filter { it.clickable && it.label.isNotBlank() }.map { it.label }.distinct().take(8)
+        if (named.isNotEmpty()) bits += "Named controls: ${named.joinToString("; ")}."
+        if (bits.isEmpty()) bits += "I can see labelled controls. The trouble may be the layout, not missing names."
+        return bits.joinToString(" ")
+    }
+
+    fun takeScreenBitmap(done: (Bitmap?, String) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) {
+            done(null, "Screenshots from Watson need Android 11 or later.")
+            return
+        }
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                screenshotExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val bitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                            ?.copy(Bitmap.Config.ARGB_8888, false)
+                        screenshot.hardwareBuffer.close()
+                        done(bitmap, if (bitmap == null) "The screenshot could not be read." else "")
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        done(null, "Android refused the screenshot. Secure screens often block this.")
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            done(null, "The screenshot failed.")
+        }
+    }
+
+    fun newsStart(): String {
+        val all = nodes()
+        val heading = all.firstOrNull { it.heading && it.label.length > 8 }
+            ?: all.firstOrNull { it.label.length > 40 && !it.clickable }
+        if (heading == null) return jumpToContent()
+        heading.node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        return "Headline. ${heading.label}"
+    }
+
+    fun visibleText(): String {
+        return nodes().map { it.label }.filter { it.length > 2 }.distinct().take(40).joinToString("\n")
     }
 
     fun fillKnownFields(details: KnownDetails): FillResult {

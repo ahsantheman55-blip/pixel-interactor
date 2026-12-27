@@ -43,6 +43,49 @@ data class ParsedCommand(
         YES,
         NO,
         SUBMIT,
+        ACROBAT,
+        ACROBAT_JUMP,
+        SAVE_FAVOURITE,
+        BOOKMARK_CATEGORY,
+        LIST_FAVOURITES,
+        OPEN_FAVOURITE,
+        SAVE_POSITION,
+        RETURN_POSITION,
+        SAVE_PAGE,
+        APP_TROUBLE,
+        MUSIC_RECOMMEND,
+        MUSIC_LIKE,
+        MUSIC_DISLIKE,
+        SAVE_LIST,
+        READ_LISTS,
+        TAKE_NOTE,
+        READ_NOTES,
+        YESTERDAY_NOTES,
+        DAY_JOURNAL,
+        BOOKMARK_DAY,
+        LIST_VOICES,
+        NEXT_VOICE,
+        CHOOSE_VOICE,
+        SPEECH_FASTER,
+        SPEECH_SLOWER,
+        VOLUME,
+        CHOOSE_THIS,
+        SAVE_WHERE_WE_WERE,
+        CARRY_ON_RESEARCH,
+        RESEARCH,
+        ASK_GROK,
+        LOST_REROUTE,
+        LIKE_THIS,
+        WHERE_WAS_I,
+        RESEARCH_TRAIL,
+        SAVE_RESEARCH_POINT,
+        DAILY_RULES,
+        NEWS_MODE,
+        LAUNCH_APP,
+        FIND_FILE,
+        DOWNLOAD_PAGE,
+        OPEN_DOWNLOADS,
+        SCREEN_READER_REFUSED,
         UNKNOWN
     }
 }
@@ -102,6 +145,79 @@ object CommandParser {
             "yes", "yeah", "okay", "ok" -> return ParsedCommand(ParsedCommand.Kind.YES)
             "no" -> return ParsedCommand(ParsedCommand.Kind.NO)
             "submit", "submit the form" -> return ParsedCommand(ParsedCommand.Kind.SUBMIT)
+            "acrobat", "acrobat mode" -> return ParsedCommand(ParsedCommand.Kind.ACROBAT)
+            "long jump", "high jump", "backwards", "backwards move", "somersault" ->
+                return ParsedCommand(ParsedCommand.Kind.ACROBAT_JUMP, text)
+            "save this", "save this as a favourite", "save this as a favorite",
+            "save this website", "favourite this", "favorite this" ->
+                return ParsedCommand(ParsedCommand.Kind.SAVE_FAVOURITE)
+            "list favourites", "list favorites", "my favourites", "my favorites", "open favourites" ->
+                return ParsedCommand(ParsedCommand.Kind.LIST_FAVOURITES)
+            "save this position", "pinpoint this", "bookmark this position", "save my place" ->
+                return ParsedCommand(ParsedCommand.Kind.SAVE_POSITION)
+            "return to my bookmark", "return to my place", "go back to my place",
+            "return without a screen reader" ->
+                return ParsedCommand(ParsedCommand.Kind.RETURN_POSITION)
+            "save this page", "save this article", "save this website for later" ->
+                return ParsedCommand(ParsedCommand.Kind.SAVE_PAGE)
+            "im in trouble with an app", "i am in trouble with an app",
+            "i'm in trouble with an app", "trouble with this app", "app trouble" ->
+                return ParsedCommand(ParsedCommand.Kind.APP_TROUBLE)
+            "recommend music", "music recommendation", "suggest music", "play some music" ->
+                return ParsedCommand(ParsedCommand.Kind.MUSIC_RECOMMEND)
+            "save this list", "save the list" -> return ParsedCommand(ParsedCommand.Kind.SAVE_LIST)
+            "read my lists", "saved lists", "my saved lists" ->
+                return ParsedCommand(ParsedCommand.Kind.READ_LISTS)
+            "take a note", "voice note", "make a note" ->
+                return ParsedCommand(ParsedCommand.Kind.TAKE_NOTE)
+            "read my notes", "read notes", "voice notes" ->
+                return ParsedCommand(ParsedCommand.Kind.READ_NOTES)
+            "yesterdays notes", "yesterday's notes", "previous days notes",
+            "previous day's notes", "discuss yesterdays notes" ->
+                return ParsedCommand(ParsedCommand.Kind.YESTERDAY_NOTES)
+            "day journal", "read todays journal", "read today's journal", "todays journal",
+            "today's journal" -> return ParsedCommand(ParsedCommand.Kind.DAY_JOURNAL)
+            "bookmark the day", "bookmark today" -> return ParsedCommand(ParsedCommand.Kind.BOOKMARK_DAY)
+            "list voices", "what voices", "change voice" ->
+                return ParsedCommand(ParsedCommand.Kind.LIST_VOICES)
+            "next voice", "another voice" -> return ParsedCommand(ParsedCommand.Kind.NEXT_VOICE)
+            "speak faster" -> return ParsedCommand(ParsedCommand.Kind.SPEECH_FASTER)
+            "speak slower" -> return ParsedCommand(ParsedCommand.Kind.SPEECH_SLOWER)
+            "what is the volume", "whats the volume", "volume" ->
+                return ParsedCommand(ParsedCommand.Kind.VOLUME, "report")
+            "raise volume", "louder", "raise watson volume" ->
+                return ParsedCommand(ParsedCommand.Kind.VOLUME, "watson up")
+            "lower volume", "quieter", "lower watson volume" ->
+                return ParsedCommand(ParsedCommand.Kind.VOLUME, "watson down")
+            "raise talkback volume" -> return ParsedCommand(ParsedCommand.Kind.VOLUME, "talkback up")
+            "lower talkback volume" -> return ParsedCommand(ParsedCommand.Kind.VOLUME, "talkback down")
+            "choose this one", "choose this", "this one" ->
+                return ParsedCommand(ParsedCommand.Kind.CHOOSE_THIS)
+            "save where we were", "save where we are" ->
+                return ParsedCommand(ParsedCommand.Kind.SAVE_WHERE_WE_WERE)
+            "can we carry on with that research", "carry on with that research",
+            "carry on later", "carry on" ->
+                return ParsedCommand(ParsedCommand.Kind.CARRY_ON_RESEARCH)
+            "ask grok", "use grok", "ring grok" ->
+                return ParsedCommand(ParsedCommand.Kind.ASK_GROK)
+            "im lost", "i am lost", "i'm lost", "i dont want to do this right now",
+            "i don't want to do this right now", "lost and reroute" ->
+                return ParsedCommand(ParsedCommand.Kind.LOST_REROUTE)
+            "i like this", "i like that", "this is good" ->
+                return ParsedCommand(ParsedCommand.Kind.LIKE_THIS)
+            "where was i", "where was I" -> return ParsedCommand(ParsedCommand.Kind.WHERE_WAS_I)
+            "research trail", "where have we been" ->
+                return ParsedCommand(ParsedCommand.Kind.RESEARCH_TRAIL)
+            "save this research point" ->
+                return ParsedCommand(ParsedCommand.Kind.SAVE_RESEARCH_POINT)
+            "daily rules", "rules for today" ->
+                return ParsedCommand(ParsedCommand.Kind.DAILY_RULES)
+            "news mode", "read the news", "newsreader" ->
+                return ParsedCommand(ParsedCommand.Kind.NEWS_MODE)
+            "open downloads", "saved downloads" ->
+                return ParsedCommand(ParsedCommand.Kind.OPEN_DOWNLOADS)
+            "build a screen reader", "full screen reader" ->
+                return ParsedCommand(ParsedCommand.Kind.SCREEN_READER_REFUSED)
         }
 
         if (text.startsWith("home page ")) {
@@ -123,6 +239,68 @@ object CommandParser {
         }
         if (text == "search youtube" || text == "play" || text == "open youtube") {
             return ParsedCommand(ParsedCommand.Kind.YOUTUBE_SEARCH, "")
+        }
+
+        if (text.startsWith("bookmark this in ") || text.startsWith("save this in ") ||
+            text.startsWith("favourite this in ") || text.startsWith("favorite this in ")
+        ) {
+            val category = text.substringAfter(" in ").trim()
+            return ParsedCommand(ParsedCommand.Kind.BOOKMARK_CATEGORY, category)
+        }
+        if (text.startsWith("open bookmarks in ") || text.startsWith("list bookmarks in ") ||
+            text.startsWith("favourites in ") || text.startsWith("favorites in ")
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.LIST_FAVOURITES, text.substringAfter(" in ").trim())
+        }
+        if (text.startsWith("open favourite ") || text.startsWith("open favorite ")) {
+            return ParsedCommand(ParsedCommand.Kind.OPEN_FAVOURITE, text.substringAfter(" ").substringAfter(" ").trim())
+        }
+        if (text.startsWith("use voice ") || text.startsWith("change voice to ")) {
+            return ParsedCommand(ParsedCommand.Kind.CHOOSE_VOICE, text.substringAfter("voice ").trim())
+        }
+        if (text.startsWith("i like ") && !text.startsWith("i like this") && !text.startsWith("i like that")) {
+            return ParsedCommand(ParsedCommand.Kind.MUSIC_LIKE, text.removePrefix("i like ").trim())
+        }
+        if (text.startsWith("i dont like ") || text.startsWith("i don't like ") || text.startsWith("i do not like ")) {
+            val phrase = text.removePrefix("i dont like ").removePrefix("i don't like ").removePrefix("i do not like ").trim()
+            return ParsedCommand(ParsedCommand.Kind.MUSIC_DISLIKE, phrase)
+        }
+        if (text.startsWith("recommend music ") || text.startsWith("suggest music ")) {
+            return ParsedCommand(ParsedCommand.Kind.MUSIC_RECOMMEND, text.substringAfter("music ").trim())
+        }
+        if (text.startsWith("take a note ") || text.startsWith("note that ") || text.startsWith("remember this note ")) {
+            val note = text.removePrefix("take a note ").removePrefix("note that ").removePrefix("remember this note ").trim()
+            return ParsedCommand(ParsedCommand.Kind.TAKE_NOTE, note)
+        }
+        if (text.startsWith("find ") && (text.contains("introduction") || text.contains("research") ||
+                text.contains("article") || text.contains("accessible") || text.contains("shortlist") ||
+                text.startsWith("find a ") || text.startsWith("find me "))
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
+        }
+        if (text.startsWith("research ") || text.startsWith("shortlist ") || text.startsWith("judge ")) {
+            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text.substringAfter(" ").trim())
+        }
+        if (text.startsWith("carry on with ") || text.startsWith("continue ")) {
+            return ParsedCommand(ParsedCommand.Kind.CARRY_ON_RESEARCH, text.substringAfter(" ").trim())
+        }
+        if (text.startsWith("ask grok ") || text.startsWith("use grok ")) {
+            return ParsedCommand(ParsedCommand.Kind.ASK_GROK, text.substringAfter("grok ").trim())
+        }
+        if (text.startsWith("daily rules ") || text.startsWith("todays rules ") || text.startsWith("today's rules ")) {
+            return ParsedCommand(ParsedCommand.Kind.DAILY_RULES, text.substringAfter("rules ").trim())
+        }
+        if (text.startsWith("launch ") || text.startsWith("start app ")) {
+            return ParsedCommand(ParsedCommand.Kind.LAUNCH_APP, text.substringAfter(" ").trim())
+        }
+        if (text.startsWith("find file ") || text.startsWith("find the file ") || text.startsWith("open file ")) {
+            return ParsedCommand(ParsedCommand.Kind.FIND_FILE, text.substringAfter("file ").trim())
+        }
+        if (text.startsWith("download ") || text.startsWith("save the page at ") || text.contains("gutenberg")) {
+            return ParsedCommand(ParsedCommand.Kind.DOWNLOAD_PAGE, raw.trim())
+        }
+        if (text.contains("lost") && (text.contains("plan") || text.contains("somewhere else") || text.contains("reroute"))) {
+            return ParsedCommand(ParsedCommand.Kind.LOST_REROUTE, text)
         }
 
         if (text.startsWith("tap ") || text.startsWith("open ") || text.startsWith("click ")) {

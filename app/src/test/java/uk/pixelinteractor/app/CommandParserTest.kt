@@ -1,10 +1,18 @@
 package uk.pixelinteractor.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import uk.pixelinteractor.app.music.MusicRecommender
 import uk.pixelinteractor.app.nav.CommandParser
 import uk.pixelinteractor.app.nav.ParsedCommand
 import uk.pixelinteractor.app.profile.FieldMatcher
+import uk.pixelinteractor.app.research.GrokClient
+import uk.pixelinteractor.app.research.OfflineJudge
+import uk.pixelinteractor.app.store.SavedItem
+import uk.pixelinteractor.app.store.StoreCodec
+import uk.pixelinteractor.app.store.StoreState
+import uk.pixelinteractor.app.store.UnsavedLike
 import uk.pixelinteractor.app.youtube.YouTubeLinks
 
 class CommandParserTest {
@@ -49,5 +57,58 @@ class CommandParserTest {
         assertEquals(true, FieldMatcher.isTermsYesButton("I agree"))
         assertEquals(false, FieldMatcher.isSubmitButton("I agree"))
         assertEquals(true, FieldMatcher.isSubmitButton("Create account"))
+    }
+
+    @Test
+    fun phaseTwoPhrases() {
+        assertEquals(ParsedCommand.Kind.ACROBAT, CommandParser.parse("acrobat mode").kind)
+        assertEquals(ParsedCommand.Kind.SAVE_FAVOURITE, CommandParser.parse("save this as a favourite").kind)
+        assertEquals(ParsedCommand.Kind.BOOKMARK_CATEGORY, CommandParser.parse("bookmark this in world food recipes").kind)
+        assertEquals("world food recipes", CommandParser.parse("bookmark this in world food recipes").argument)
+        assertEquals(ParsedCommand.Kind.SAVE_POSITION, CommandParser.parse("save this position").kind)
+        assertEquals(ParsedCommand.Kind.RETURN_POSITION, CommandParser.parse("return to my place").kind)
+        assertEquals(ParsedCommand.Kind.APP_TROUBLE, CommandParser.parse("I'm in trouble with an app").kind)
+        assertEquals(ParsedCommand.Kind.TAKE_NOTE, CommandParser.parse("take a note").kind)
+        assertEquals(ParsedCommand.Kind.YESTERDAY_NOTES, CommandParser.parse("previous day's notes").kind)
+        assertEquals(ParsedCommand.Kind.DAY_JOURNAL, CommandParser.parse("day journal").kind)
+        assertEquals(ParsedCommand.Kind.CHOOSE_THIS, CommandParser.parse("choose this one").kind)
+        assertEquals(ParsedCommand.Kind.SAVE_WHERE_WE_WERE, CommandParser.parse("save where we were").kind)
+        assertEquals(ParsedCommand.Kind.CARRY_ON_RESEARCH, CommandParser.parse("can we carry on with that research").kind)
+        assertEquals(ParsedCommand.Kind.LOST_REROUTE, CommandParser.parse("I'm lost").kind)
+        assertEquals(ParsedCommand.Kind.LIKE_THIS, CommandParser.parse("I like this").kind)
+        assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("find a really good accessible introduction to C++").kind)
+        assertEquals(ParsedCommand.Kind.SCREEN_READER_REFUSED, CommandParser.parse("full screen reader").kind)
+        assertEquals(ParsedCommand.Kind.YOUTUBE_REFUSED, CommandParser.parse("open youtube history").kind)
+    }
+
+    @Test
+    fun storeAndJudge() {
+        val encoded = StoreCodec.encode(
+            StoreState(
+                items = listOf(SavedItem("1", "favourite", "LearnCpp", "https://www.learncpp.com/", "", "study")),
+                unsavedLike = UnsavedLike("a video")
+            )
+        )
+        val decoded = StoreCodec.decode(encoded)
+        assertEquals("LearnCpp", decoded.items.first().title)
+        assertEquals("a video", decoded.unsavedLike?.title)
+        val list = OfflineJudge.shortlist(
+            "accessible introduction to C++",
+            decoded.items,
+            8
+        )
+        assertTrue(list.isNotEmpty())
+        assertTrue(list.size <= 10)
+        assertTrue(list.any { it.title.contains("C++", true) || it.title.contains("LearnCpp") || it.summary.contains("C++") })
+    }
+
+    @Test
+    fun musicAndGrokWithoutKey() {
+        val taught = MusicRecommender.teachLike(uk.pixelinteractor.app.store.MusicTaste(), "calm")
+        val pieces = MusicRecommender.recommend("calm baroque", taught)
+        assertTrue(pieces.isNotEmpty())
+        val reply = GrokClient.ask("", "rank these notes")
+        assertEquals(false, reply.ok)
+        assertTrue(reply.error.contains("No Grok key"))
     }
 }

@@ -8,39 +8,73 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import uk.pixelinteractor.app.a11y.TalkBackState
 import uk.pixelinteractor.app.a11y.WatsonAccessibilityService
 import uk.pixelinteractor.app.haptic.Haptics
 import uk.pixelinteractor.app.listen.ListenService
 import uk.pixelinteractor.app.nav.Navigator
+import uk.pixelinteractor.app.nav.PhaseTwo
 import uk.pixelinteractor.app.profile.KnownDetails
 import uk.pixelinteractor.app.speech.BritishTts
 import uk.pixelinteractor.app.speech.VoiceListener
+import uk.pixelinteractor.app.store.ShortItem
+import uk.pixelinteractor.app.store.WatsonStore
 
 class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
+    private lateinit var shortlistBox: LinearLayout
+    private lateinit var shortlistHeading: TextView
+    private lateinit var grokKey: EditText
     private lateinit var tts: BritishTts
     private lateinit var listener: VoiceListener
     private lateinit var navigator: Navigator
     private lateinit var haptics: Haptics
+    private lateinit var store: WatsonStore
     private var greeted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         status = findViewById(R.id.status)
+        shortlistBox = findViewById(R.id.shortlist)
+        shortlistHeading = findViewById(R.id.shortlistHeading)
+        grokKey = findViewById(R.id.grokKey)
         haptics = Haptics(this)
+        store = WatsonStore(this)
         tts = BritishTts(this) { maybeListen() }
+        lateinit var phaseTwo: PhaseTwo
         navigator = Navigator(
             context = this,
             tts = tts,
             haptics = haptics,
             details = KnownDetails(this),
             setStatus = { text -> runOnUiThread { setStatus(text) } },
-            onSleepChanged = { awake -> runOnUiThread { applyAwake(awake) } }
+            onSleepChanged = { awake -> runOnUiThread { applyAwake(awake) } },
+            phaseTwo = null
+        )
+        phaseTwo = PhaseTwo(
+            context = this,
+            store = store,
+            tts = tts,
+            say = { text -> runOnUiThread { speakFromPhaseTwo(text) } },
+            sandbox = { navigator.sandbox || TalkBackState.sandboxLikely(this) },
+            showShortlist = { items, visible -> runOnUiThread { renderShortlist(items, visible) } },
+            openUrl = { url, spoken -> runOnUiThread { openAnyUrl(url, spoken) } }
+        )
+        navigator = Navigator(
+            context = this,
+            tts = tts,
+            haptics = haptics,
+            details = KnownDetails(this),
+            setStatus = { text -> runOnUiThread { setStatus(text) } },
+            onSleepChanged = { awake -> runOnUiThread { applyAwake(awake) } },
+            phaseTwo = phaseTwo
         )
         listener = VoiceListener(
             context = this,
@@ -58,6 +92,17 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.openAccessibility).setOnClickListener {
             navigator.openAccessibilitySettings()
+        }
+        findViewById<Button>(R.id.saveGrokKey).setOnClickListener {
+            store.setGrokKey(grokKey.text?.toString().orEmpty())
+            grokKey.setText("")
+            val message = if (store.hasGrokKey()) {
+                "Grok key saved on this phone. Watson still works without using it."
+            } else {
+                "Grok key cleared. Watson will reason from saved notes."
+            }
+            setStatus(message)
+            tts.speak(message)
         }
 
         requestNeededPermissions()
@@ -80,12 +125,15 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread { navigator.startEditTakeover() }
                 }
             }
+            WatsonAccessibilityService.instance?.onAppChanged = { pkg ->
+                store.update { it.copy(lastApp = pkg) }
+                store.journal("app", pkg)
+            }
         }
     }
 
     override fun onPause() {
         super.onPause()
-        // Listening while another app is in front is not reliable. Keep trying only while awake.
         if (navigator.awake && hasMic()) {
             listener.start()
         }
@@ -120,6 +168,46 @@ class MainActivity : AppCompatActivity() {
         status.contentDescription = text
     }
 
+    private fun speakFromPhaseTwo(text: String) {
+        val spoken = if (navigator.sandbox) {
+            text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
+        } else text
+        setStatus(spoken)
+        tts.speak(spoken)
+    }
+
+    private fun renderShortlist(items: List<ShortItem>, visible: Boolean) {
+        shortlistBox.removeAllViews()
+        if (!visible || items.isEmpty()) {
+            shortlistHeading.visibility = android.view.View.GONE
+            shortlistBox.visibility = android.view.View.GONE
+            return
+        }
+        shortlistHeading.visibility = android.view.View.VISIBLE
+        shortlistBox.visibility = android.view.View.VISIBLE
+        items.forEachIndexed { index, item ->
+            val row = TextView(this)
+            val line = "${index + 1}. ${item.title}. ${item.summary}"
+            row.text = line
+            row.contentDescription = line
+            row.setTextColor(0xFFF4F1E8.toInt())
+            row.textSize = 20f
+            row.setPadding(0, 12, 0, 12)
+            row.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            shortlistBox.addView(row)
+        }
+    }
+
+    private fun openAnyUrl(url: String, spoken: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            speakFromPhaseTwo(spoken)
+            store.addTrail(url)
+        } catch (_: Exception) {
+            speakFromPhaseTwo("I could not open that address.")
+        }
+    }
+
     private fun tryRaiseSpeech() {
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
         try {
@@ -140,6 +228,7 @@ class MainActivity : AppCompatActivity() {
     private fun requestNeededPermissions() {
         val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) needed += Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT <= 32) needed += Manifest.permission.READ_EXTERNAL_STORAGE
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }

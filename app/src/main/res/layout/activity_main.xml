@@ -22,6 +22,26 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/shortlistHeading"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:contentDescription="@string/shortlist_heading"
+            android:text="@string/shortlist_heading"
+            android:textColor="#FFE0B15A"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/shortlist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -40,6 +60,38 @@
             android:text="Speak a command. No wake word. Say go to sleep when you want the screen to rest. This is not a screen reader."
             android:textColor="#FFD5D0C4"
             android:textSize="18sp" />
+
+        <TextView
+            android:id="@+id/grokKeyLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/grok_key_label"
+            android:textColor="#FFD5D0C4"
+            android:textSize="18sp" />
+
+        <EditText
+            android:id="@+id/grokKey"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:contentDescription="@string/grok_key_label"
+            android:hint="@string/grok_key_hint"
+            android:importantForAccessibility="yes"
+            android:inputType="textPassword"
+            android:minHeight="56dp"
+            android:textColor="#FFF4F1E8"
+            android:textColorHint="#FFD5D0C4"
+            android:textSize="18sp" />
+
+        <Button
+            android:id="@+id/saveGrokKey"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:minHeight="64dp"
+            android:text="@string/save_grok_key"
+            android:textSize="20sp" />
 
         <Button
             android:id="@+id/launchGemini"

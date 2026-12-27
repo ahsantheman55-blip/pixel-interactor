@@ -1,60 +1,77 @@
-# Watson: Pixel Interactor phase 1
+# Watson: Pixel Interactor phase 2
 
 Watson is the voice navigator for your Pixel. It is not a screen reader. The full screen reader is a future request and is not in this app.
 
 Application id: `uk.pixelinteractor.app`  
-Version: `0.2.0`  
-Debug APK: `watson-0.2.0-debug.apk`
+Version: `0.3.0`  
+Debug APK: `watson-0.3.0-debug.apk`
 
-This build was not tested on your phone. Speech, TalkBack, YouTube, and the accessibility actions need a check on the Pixel.
+This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots, and the accessibility actions need a check on the Pixel.
 
-## What phase 1 does
+## What phase 1 still does
 
 - Speaks British English. Starts listening as soon as Watson opens. No wake word.
 - Voice operation. Gemini and ChatGPT stay one-touch launchable as a backup.
 - Stays awake until you say **go to sleep**. Say **wake up**, or open Watson again, to resume.
-- **App switcher** opens the overview of recent apps, using Android's recent-apps action.
-- Sandbox mode: you turn TalkBack off yourself. Watson never tries to switch TalkBack off. If TalkBack looks off, Watson opens with **what's the plan**, and reads pages without saying the word link.
-- Page mapping: **map the page**, **jump to content**, **tap** a named control, **read** only what you ask.
-- Form filling: fills known non-secret details such as name, email, date of birth, phone, address, city, and postcode. Never passwords. Stops at agreements and waits for your own yes. Never clicks yes on terms for you. A haptic for each filled field. A bigger haptic if submit is acknowledged and the page changes.
-- Edit-box takeover: asks what you want to type. Say **confirmed**, dictate, then **stop dictating**. Watson types the text and moves on.
-- Text-box return: say **please go back to the previous text box**, or name the box. Watson announces the return. Say **replace old with new**. Success haptic, or an error haptic if the edit is refused.
-- Navigation phrases: **back out**, **next one**, **skip this**, **stay here**, **read again**, **mark it**, **take me home**.
-- Home pages: **next page**, **previous page**, or **home page two**.
-- Long documents: **jump forward** or **jump back** in 5 percent steps.
-- YouTube: opens searches, videos, and playlists by link only.
-- Tasker: Watson can detect whether Tasker is installed. Using it needs Tasker's permission for outside apps to run tasks, which you turn on in Tasker.
-- Say **remember my name is**, then the value, to store a non-secret detail on the phone. Say **what can you do** to hear the command list.
+- **App switcher** opens the overview of recent apps.
+- Sandbox mode: you turn TalkBack off yourself. Watson never tries to switch TalkBack off.
+- Page mapping, form filling without passwords, edit-box takeover, and text-box return.
+- Navigation phrases, home pages, and 5 percent jumps.
+- YouTube searches, videos, and playlists by link only.
+- Tasker detection. Using Tasker still needs Tasker's own permission.
+
+## What phase 2 adds
+
+- **Acrobat mode**, beside sandbox mode. TalkBack can stay on. Watson moves focus with long jump, high jump, backwards, and somersault. It does not take over touch.
+- A **data store** on the phone for websites, articles, media, and course materials.
+- **Favourites and bookmarks** by voice, organised by category.
+- **Pinpoint bookmarks** in long articles or saved Project Gutenberg text, and return without a screen reader.
+- **App-trouble**: I'm in trouble with an app. Screen replica, difficult controls, screenshot and text recognition, known issues if a network is present, or too hard.
+- A **teachable starter music** list.
+- **Saved lists** of up to seven links with notes.
+- **Voice notes**, including previous day's notes.
+- **Day journal**.
+- **Judged shortlists** and a research companion, with the list at the top of the screen when TalkBack is on, and voice-only in sandbox.
+- Optional **Grok** call. The API key is not in the app. You can enter it later. Watson works without it.
+- **Lost and reroute**, keeping the journal and position, with an offline fallback from saved downloads.
+- **Save reminder**: you haven't saved that.
+- In-app speech voice choice. Watson uses media volume. TalkBack volume stays separate where Android allows.
 
 ## How to install
 
-1. Copy `watson-0.2.0-debug.apk` to the phone.
+1. Copy `watson-0.3.0-debug.apk` to the phone.
 2. Open the file. Allow install from this source if Android asks. This updates the installed `uk.pixelinteractor.app` if that is the package already on the phone.
 3. Open Watson. Allow the microphone, and notifications if Android asks.
-4. For app switcher, page mapping, form filling, home-page swipes, and 5 percent jumps: Settings, Accessibility, Watson navigator. Turn it on yourself.
-5. On Android 13 and later, a sideloaded app may need Allow restricted settings before the accessibility service can be turned on. Open App info, then the menu, then Allow restricted settings.
+4. For app switcher, page mapping, form filling, acrobat jumps, screenshots, home-page swipes, and 5 percent jumps: Settings, Accessibility, Watson navigator. Turn it on yourself.
+5. On Android 13 and later, a sideloaded app may need Allow restricted settings before the accessibility service can be turned on.
 6. Leave TalkBack on, unless you choose sandbox mode and turn TalkBack off yourself.
+7. Optional: paste a Grok API key on the Watson screen later. Leave it blank to stay with saved notes.
 
 The debug APK is for sideloading. It is not a Play Store release.
 
-## What Android cannot do, or this version does not do
+## Limits recorded for this build
 
 - A normal app cannot switch TalkBack off or on. Watson will not try.
-- Watson cannot always know that TalkBack has stopped.
-- Background listening while another app is in front is not reliable. Return to Watson if it stops hearing you.
-- Accessibility actions depend on the other app exposing controls. If a control has no label, Watson may not find it.
+- Watson cannot mute TalkBack, and cannot always know that TalkBack has stopped.
+- Background listening while another app is in front is not reliable.
+- Accessibility actions depend on the other app exposing controls.
 - Watson does not press YouTube buttons, does not open History or Library, and cannot read watch history.
-- Home-page swipes are gestures. The launcher does not tell Watson the page number, so **home page two** moves one page at a time from home.
+- Watson never fills or stores passwords, and never clicks yes on terms.
+- Screenshots need Android 11 or later, and secure screens can block them.
+- Text recognition reads words. It does not explain an icon with no text.
+- Internet research and Grok need a network. Grok also needs a key you enter. No key is embedded.
+- Offline reasoning uses saved notes and a small starter catalogue. It is not a live forum search, and it can be wrong.
+- Finding files in Downloads depends on Android storage access.
+- Home-page swipes are gestures. The launcher does not tell Watson the page number.
 - A 5 percent jump is a small scroll or swipe. Some apps do not report how far through a document you are.
-- Watson never fills or stores passwords.
-- Watson never clicks yes on terms for you.
 - This is not a full screen reader, and it does not take over TalkBack touch exploration.
-- Later ideas from the design log, such as chess commentary, Stockfish, news curation, and a full screen reader, are not in phase 1.
+- Chess commentary, Stockfish, live finger guidance, and a full screen reader are not in phase 2.
 
 ## Permissions
 
 - Microphone: spoken commands and dictation.
-- Internet: opening YouTube and other links.
+- Internet and network state: opening links, honest online research, optional Grok.
 - Vibration: field, submit, and error haptics.
 - Wake lock and a listening notification: stay awake until you say go to sleep.
+- Optional storage read on older Android: looking for a named download.
 - Optional accessibility service, named Watson navigator. You turn it on yourself.

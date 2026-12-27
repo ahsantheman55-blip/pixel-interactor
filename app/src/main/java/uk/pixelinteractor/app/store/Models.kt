@@ -1,0 +1,77 @@
+package uk.pixelinteractor.app.store
+
+data class SavedItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val url: String = "",
+    val text: String = "",
+    val category: String = "general",
+    val notes: String = "",
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+data class Pinpoint(
+    val id: String,
+    val title: String,
+    val url: String = "",
+    val percent: Int = 0,
+    val snippet: String = "",
+    val paragraphIndex: Int = 0,
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+data class VoiceNote(
+    val id: String,
+    val day: String,
+    val text: String,
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+data class JournalEntry(
+    val day: String,
+    val kind: String,
+    val text: String,
+    val at: Long = System.currentTimeMillis()
+)
+
+data class LinkNote(
+    val title: String,
+    val url: String,
+    val note: String
+)
+
+data class SavedList(
+    val id: String,
+    val title: String,
+    val links: List<LinkNote>,
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+data class ShortItem(
+    val title: String,
+    val summary: String,
+    val url: String = "",
+    val source: String = "local"
+)
+
+data class ResearchSession(
+    val id: String,
+    val discipline: String,
+    val criteria: String,
+    val items: List<ShortItem>,
+    val index: Int = 0,
+    val notes: String = "",
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+data class MusicTaste(
+    val likes: List<String> = emptyList(),
+    val dislikes: List<String> = emptyList()
+)
+
+data class UnsavedLike(
+    val title: String,
+    val url: String = "",
+    val at: Long = System.currentTimeMillis()
+)

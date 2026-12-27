@@ -1,0 +1,193 @@
+package uk.pixelinteractor.app.store
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+object StoreCodec {
+    fun encode(state: StoreState): String {
+        val root = JSONObject()
+        root.put("items", JSONArray().also { arr -> state.items.forEach { arr.put(itemJson(it)) } })
+        root.put("pinpoints", JSONArray().also { arr -> state.pinpoints.forEach { arr.put(pinJson(it)) } })
+        root.put("notes", JSONArray().also { arr -> state.notes.forEach { arr.put(noteJson(it)) } })
+        root.put("journal", JSONArray().also { arr -> state.journal.forEach { arr.put(journalJson(it)) } })
+        root.put("lists", JSONArray().also { arr -> state.lists.forEach { arr.put(listJson(it)) } })
+        root.put("sessions", JSONArray().also { arr -> state.sessions.forEach { arr.put(sessionJson(it)) } })
+        root.put("downloads", JSONArray().also { arr -> state.downloads.forEach { arr.put(itemJson(it)) } })
+        root.put("trail", JSONArray(state.trail))
+        root.put("rules", state.dailyRules)
+        root.put("planPhrase", state.planPhrase)
+        root.put("verbosity", state.verbosity)
+        root.put("musicLikes", JSONArray(state.music.likes))
+        root.put("musicDislikes", JSONArray(state.music.dislikes))
+        root.put("unsavedTitle", state.unsavedLike?.title ?: "")
+        root.put("unsavedUrl", state.unsavedLike?.url ?: "")
+        root.put("lastPlace", state.lastPlace)
+        root.put("lastApp", state.lastApp)
+        root.put("activeSessionId", state.activeSessionId)
+        root.put("readingTitle", state.readingTitle)
+        root.put("readingText", state.readingText)
+        root.put("readingIndex", state.readingIndex)
+        root.put("acrobat", state.acrobat)
+        return root.toString()
+    }
+
+    fun decode(raw: String): StoreState {
+        if (raw.isBlank()) return StoreState()
+        val root = JSONObject(raw)
+        return StoreState(
+            items = root.optJSONArray("items").mapObjects { itemFrom(it) },
+            pinpoints = root.optJSONArray("pinpoints").mapObjects { pinFrom(it) },
+            notes = root.optJSONArray("notes").mapObjects { noteFrom(it) },
+            journal = root.optJSONArray("journal").mapObjects { journalFrom(it) },
+            lists = root.optJSONArray("lists").mapObjects { listFrom(it) },
+            sessions = root.optJSONArray("sessions").mapObjects { sessionFrom(it) },
+            downloads = root.optJSONArray("downloads").mapObjects { itemFrom(it) },
+            trail = root.optJSONArray("trail").stringList(),
+            dailyRules = root.optString("rules"),
+            planPhrase = root.optString("planPhrase").ifBlank { "what's the plan" },
+            verbosity = root.optString("verbosity").ifBlank { "normal" },
+            music = MusicTaste(
+                likes = root.optJSONArray("musicLikes").stringList(),
+                dislikes = root.optJSONArray("musicDislikes").stringList()
+            ),
+            unsavedLike = root.optString("unsavedTitle").takeIf { it.isNotBlank() }?.let {
+                UnsavedLike(it, root.optString("unsavedUrl"))
+            },
+            lastPlace = root.optString("lastPlace"),
+            lastApp = root.optString("lastApp"),
+            activeSessionId = root.optString("activeSessionId"),
+            readingTitle = root.optString("readingTitle"),
+            readingText = root.optString("readingText"),
+            readingIndex = root.optInt("readingIndex"),
+            acrobat = root.optBoolean("acrobat")
+        )
+    }
+
+    private fun itemJson(item: SavedItem) = JSONObject()
+        .put("id", item.id).put("kind", item.kind).put("title", item.title)
+        .put("url", item.url).put("text", item.text).put("category", item.category)
+        .put("notes", item.notes).put("savedAt", item.savedAt)
+
+    private fun itemFrom(o: JSONObject) = SavedItem(
+        id = o.optString("id"),
+        kind = o.optString("kind"),
+        title = o.optString("title"),
+        url = o.optString("url"),
+        text = o.optString("text"),
+        category = o.optString("category").ifBlank { "general" },
+        notes = o.optString("notes"),
+        savedAt = o.optLong("savedAt")
+    )
+
+    private fun pinJson(p: Pinpoint) = JSONObject()
+        .put("id", p.id).put("title", p.title).put("url", p.url)
+        .put("percent", p.percent).put("snippet", p.snippet)
+        .put("paragraphIndex", p.paragraphIndex).put("savedAt", p.savedAt)
+
+    private fun pinFrom(o: JSONObject) = Pinpoint(
+        id = o.optString("id"),
+        title = o.optString("title"),
+        url = o.optString("url"),
+        percent = o.optInt("percent"),
+        snippet = o.optString("snippet"),
+        paragraphIndex = o.optInt("paragraphIndex"),
+        savedAt = o.optLong("savedAt")
+    )
+
+    private fun noteJson(n: VoiceNote) = JSONObject()
+        .put("id", n.id).put("day", n.day).put("text", n.text).put("savedAt", n.savedAt)
+
+    private fun noteFrom(o: JSONObject) = VoiceNote(
+        id = o.optString("id"),
+        day = o.optString("day"),
+        text = o.optString("text"),
+        savedAt = o.optLong("savedAt")
+    )
+
+    private fun journalJson(e: JournalEntry) = JSONObject()
+        .put("day", e.day).put("kind", e.kind).put("text", e.text).put("at", e.at)
+
+    private fun journalFrom(o: JSONObject) = JournalEntry(
+        day = o.optString("day"),
+        kind = o.optString("kind"),
+        text = o.optString("text"),
+        at = o.optLong("at")
+    )
+
+    private fun listJson(list: SavedList): JSONObject {
+        val links = JSONArray()
+        list.links.forEach {
+            links.put(JSONObject().put("title", it.title).put("url", it.url).put("note", it.note))
+        }
+        return JSONObject().put("id", list.id).put("title", list.title)
+            .put("links", links).put("savedAt", list.savedAt)
+    }
+
+    private fun listFrom(o: JSONObject): SavedList {
+        val links = o.optJSONArray("links").mapObjects {
+            LinkNote(it.optString("title"), it.optString("url"), it.optString("note"))
+        }
+        return SavedList(o.optString("id"), o.optString("title"), links, o.optLong("savedAt"))
+    }
+
+    private fun sessionJson(s: ResearchSession): JSONObject {
+        val items = JSONArray()
+        s.items.forEach {
+            items.put(
+                JSONObject().put("title", it.title).put("summary", it.summary)
+                    .put("url", it.url).put("source", it.source)
+            )
+        }
+        return JSONObject().put("id", s.id).put("discipline", s.discipline)
+            .put("criteria", s.criteria).put("items", items).put("index", s.index)
+            .put("notes", s.notes).put("savedAt", s.savedAt)
+    }
+
+    private fun sessionFrom(o: JSONObject): ResearchSession {
+        val items = o.optJSONArray("items").mapObjects {
+            ShortItem(it.optString("title"), it.optString("summary"), it.optString("url"), it.optString("source"))
+        }
+        return ResearchSession(
+            id = o.optString("id"),
+            discipline = o.optString("discipline"),
+            criteria = o.optString("criteria"),
+            items = items,
+            index = o.optInt("index"),
+            notes = o.optString("notes"),
+            savedAt = o.optLong("savedAt")
+        )
+    }
+
+    private fun JSONArray?.stringList(): List<String> {
+        if (this == null) return emptyList()
+        return (0 until length()).map { optString(it) }.filter { it.isNotBlank() }
+    }
+
+    private fun <T> JSONArray?.mapObjects(block: (JSONObject) -> T): List<T> {
+        if (this == null) return emptyList()
+        return (0 until length()).mapNotNull { i -> optJSONObject(i)?.let(block) }
+    }
+}
+
+data class StoreState(
+    val items: List<SavedItem> = emptyList(),
+    val pinpoints: List<Pinpoint> = emptyList(),
+    val notes: List<VoiceNote> = emptyList(),
+    val journal: List<JournalEntry> = emptyList(),
+    val lists: List<SavedList> = emptyList(),
+    val sessions: List<ResearchSession> = emptyList(),
+    val downloads: List<SavedItem> = emptyList(),
+    val trail: List<String> = emptyList(),
+    val dailyRules: String = "",
+    val planPhrase: String = "what's the plan",
+    val verbosity: String = "normal",
+    val music: MusicTaste = MusicTaste(),
+    val unsavedLike: UnsavedLike? = null,
+    val lastPlace: String = "",
+    val lastApp: String = "",
+    val activeSessionId: String = "",
+    val readingTitle: String = "",
+    val readingText: String = "",
+    val readingIndex: Int = 0,
+    val acrobat: Boolean = false
+)
