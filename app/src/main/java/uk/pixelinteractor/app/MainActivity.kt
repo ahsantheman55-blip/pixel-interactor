@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
         shortlistHeading = findViewById(R.id.shortlistHeading)
         grokKey = findViewById(R.id.grokKey)
         WatsonSession.ensure(this)
+        uk.pixelinteractor.app.research.LocalBrain.ensureReadyAsync()
         bindAiPane()
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
@@ -147,10 +148,12 @@ class MainActivity : AppCompatActivity() {
             onReady = { _ ->
                 WatsonSession.embeddedOpen = true
                 val site = WatsonSession.store.snapshot().lastPlace.ifBlank { "this site" }
-                WatsonSession.speak(
-                    this,
+                val spoken = if (WatsonSession.embeddedPrompt.isBlank()) {
+                    "Opened $site. Say read this page when you want it read."
+                } else {
                     "Ready on $site. Focus is on the input box and your question is copied. Use TalkBack to submit, then say capture when the reply is ready."
-                )
+                }
+                WatsonSession.speak(this, spoken)
             },
             onBlocked = { url ->
                 WatsonSession.embeddedOpen = false
@@ -163,6 +166,7 @@ class MainActivity : AppCompatActivity() {
         }
         WatsonSession.openEmbedded = { url, site, prompt ->
             runOnUiThread {
+                WatsonSession.embeddedPrompt = prompt
                 WatsonSession.store.update { it.copy(lastPlace = site) }
                 pane.open(url, prompt)
             }

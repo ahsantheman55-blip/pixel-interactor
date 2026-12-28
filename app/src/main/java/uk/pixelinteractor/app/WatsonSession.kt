@@ -45,6 +45,7 @@ object WatsonSession {
     var hideEmbedded: (() -> Unit)? = null
     @Volatile var embeddedOpen: Boolean = false
     @Volatile var forceChrome: Boolean = false
+    @Volatile var embeddedPrompt: String = ""
 
     @Synchronized
     fun ensure(context: Context) {
@@ -52,7 +53,13 @@ object WatsonSession {
         val app = context.applicationContext
         store = WatsonStore(app)
         haptics = Haptics(app)
-        tts = BritishTts(app) { maybeListen() }
+        tts = BritishTts(
+            app,
+            onIdle = { maybeListen() },
+            onSpeakStart = {
+                if (ready) listener.stop()
+            }
+        )
         lateinit var createdPhase: PhaseTwo
         navigator = Navigator(
             context = app,
@@ -136,6 +143,7 @@ object WatsonSession {
             text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
         } else text
         statusSink?.invoke(spoken)
+        if (ready) listener.stop()
         val music = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive
         val quiet = store.snapshot().watsonMode == "quiet" || store.snapshot().watsonMode == "continuous"
         val voiced = if (quiet && music && spoken.length < 220) spoken.substringBefore(". ").ifBlank { spoken } else spoken

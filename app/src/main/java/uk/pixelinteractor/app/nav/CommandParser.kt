@@ -145,6 +145,10 @@ data class ParsedCommand(
         MULTI_AI_COMPARE,
         MULTI_AI_SHUFFLE,
         MULTI_AI_WHAT,
+        NANO_STATUS,
+        NEW_CONVERSATION,
+        OPEN_SITE,
+        STOP_SPEAKING,
         UNKNOWN
     }
 }
@@ -179,11 +183,20 @@ object CommandParser {
                 .replace("without grok", "")
                 .replace("no grok", "")
                 .trim()
-            if (rest.isNotBlank()) return ParsedCommand(ParsedCommand.Kind.RESEARCH, rest)
+            if (rest.isNotBlank() && uk.pixelinteractor.app.research.ConversationRoute.isExplicitResearch(rest)) {
+                return ParsedCommand(ParsedCommand.Kind.RESEARCH, rest)
+            }
         }
 
         when (text) {
             "go to sleep", "sleep", "watson sleep" -> return ParsedCommand(ParsedCommand.Kind.GO_TO_SLEEP)
+            "stop", "stop speaking", "be quiet", "quiet please" -> return ParsedCommand(ParsedCommand.Kind.STOP_SPEAKING)
+            "nano status", "check nano", "is nano ready", "gemini nano status" ->
+                return ParsedCommand(ParsedCommand.Kind.NANO_STATUS)
+            "new conversation", "clear chat", "clear conversation" ->
+                return ParsedCommand(ParsedCommand.Kind.NEW_CONVERSATION)
+            "legacy screen reader", "goodbye screen reader" ->
+                return ParsedCommand(ParsedCommand.Kind.SCREEN_READER_REFUSED)
             "wake up", "watson wake up" -> return ParsedCommand(ParsedCommand.Kind.WAKE_UP)
             "app switcher", "recent apps", "show recent apps", "overview", "open app switcher" ->
                 return ParsedCommand(ParsedCommand.Kind.APP_SWITCHER)
@@ -395,7 +408,8 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.MULTI_AI_COMPARE)
             "shuffle", "shuffle answers", "shuffle the answers", "next answer" ->
                 return ParsedCommand(ParsedCommand.Kind.MULTI_AI_SHUFFLE)
-            "academic directory", "youtube directory", "source directory", "source directories" ->
+            "academic directory", "youtube directory", "source directory", "source directories",
+            "directory search" ->
                 return ParsedCommand(ParsedCommand.Kind.SOURCE_DIRECTORY, text)
             "where was i", "where was I" -> return ParsedCommand(ParsedCommand.Kind.WHERE_WAS_I)
             "research trail", "where have we been" ->
@@ -532,19 +546,15 @@ object CommandParser {
                 .replace("no grok", "")
                 .trim()
             if (rest.isBlank()) return ParsedCommand(ParsedCommand.Kind.SKIP_GROK)
-            return ParsedCommand(ParsedCommand.Kind.RESEARCH, rest)
+            if (uk.pixelinteractor.app.research.ConversationRoute.isExplicitResearch(rest)) {
+                return ParsedCommand(ParsedCommand.Kind.RESEARCH, rest)
+            }
         }
         if (text.startsWith("ask grok ") || text.startsWith("use grok ") || text.startsWith("ring grok ")) {
             return ParsedCommand(ParsedCommand.Kind.ASK_GROK, text.substringAfter("grok ").trim())
         }
         if (text.startsWith("follow the plan ") || text.startsWith("follow grok ")) {
             return ParsedCommand(ParsedCommand.Kind.FOLLOW_PLAN, text.substringAfter(" ").trim())
-        }
-        if (text.startsWith("find ") && (text.contains("introduction") || text.contains("research") ||
-                text.contains("article") || text.contains("accessible") || text.contains("shortlist") ||
-                text.startsWith("find a ") || text.startsWith("find me "))
-        ) {
-            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
         }
         if (text.startsWith("start multi-ai research on ") || text.startsWith("start multi ai research on ") ||
             text.startsWith("ask the ais about ") || text.startsWith("ask the ai about ")
@@ -558,13 +568,11 @@ object CommandParser {
         ) {
             return ParsedCommand(ParsedCommand.Kind.MULTI_AI_CONFIG, text)
         }
-        if (uk.pixelinteractor.app.research.ResearchPhrases.looksLikeResearch(text) &&
-            !text.startsWith("tap ") && !text.startsWith("click ")
-        ) {
-            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
-        }
         if (text.startsWith("research ") || text.startsWith("shortlist ") || text.startsWith("judge ")) {
             return ParsedCommand(ParsedCommand.Kind.RESEARCH, text.substringAfter(" ").trim())
+        }
+        uk.pixelinteractor.app.research.NamedSites.match(text)?.let { site ->
+            return ParsedCommand(ParsedCommand.Kind.OPEN_SITE, site.name)
         }
         if (text.startsWith("carry on with ") || text.startsWith("continue ")) {
             return ParsedCommand(ParsedCommand.Kind.CARRY_ON_RESEARCH, text.substringAfter(" ").trim())
@@ -578,7 +586,7 @@ object CommandParser {
         if (text.startsWith("find file ") || text.startsWith("find the file ") || text.startsWith("open file ")) {
             return ParsedCommand(ParsedCommand.Kind.FIND_FILE, text.substringAfter("file ").trim())
         }
-        if (text.startsWith("download ") || text.startsWith("save the page at ") || text.contains("gutenberg")) {
+        if (text.startsWith("download ") || text.startsWith("save the page at ")) {
             return ParsedCommand(ParsedCommand.Kind.DOWNLOAD_PAGE, raw.trim())
         }
         if (text.contains("lost") && (text.contains("plan") || text.contains("somewhere else") || text.contains("reroute"))) {
@@ -596,11 +604,6 @@ object CommandParser {
         }
         if (text.startsWith("what did ") && text.contains(" say")) {
             return ParsedCommand(ParsedCommand.Kind.MULTI_AI_WHAT, text)
-        }
-        if (text.startsWith("let's build a brief") || text.startsWith("lets build a brief") ||
-            text.startsWith("build a brief") || text.startsWith("can we explore") || text.startsWith("let's explore")
-        ) {
-            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
         }
         if (text.startsWith("read only ") || text.startsWith("read ")) {
             val topic = text.removePrefix("read only ").removePrefix("read ").trim()

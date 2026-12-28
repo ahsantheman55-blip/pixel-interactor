@@ -8,7 +8,11 @@ import android.speech.tts.Voice
 import java.util.Locale
 import java.util.UUID
 
-class BritishTts(context: Context, private val onIdle: () -> Unit) : TextToSpeech.OnInitListener {
+class BritishTts(
+    context: Context,
+    private val onIdle: () -> Unit,
+    private val onSpeakStart: () -> Unit = {}
+) : TextToSpeech.OnInitListener {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("watson_speech", Context.MODE_PRIVATE)
     private val tts = TextToSpeech(appContext, this)
@@ -39,6 +43,7 @@ class BritishTts(context: Context, private val onIdle: () -> Unit) : TextToSpeec
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 speaking = true
+                onSpeakStart()
             }
 
             override fun onDone(utteranceId: String?) {

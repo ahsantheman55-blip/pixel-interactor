@@ -13,6 +13,18 @@ object LocalBrain {
     @Volatile var lastEngine: String = "extractive"
         private set
 
+    private val lock = Any()
+    @Volatile private var model: com.google.mlkit.genai.prompt.GenerativeModel? = null
+    @Volatile private var futures: com.google.mlkit.genai.prompt.java.GenerativeModelFutures? = null
+    @Volatile private var lastStatus: Int = com.google.mlkit.genai.common.FeatureStatus.UNAVAILABLE
+    @Volatile private var lastError: String = ""
+    @Volatile private var downloadInProgress: Boolean = false
+    @Volatile private var downloadStarted: Boolean = false
+    @Volatile private var bytesDownloaded: Long = 0
+    @Volatile private var bytesToDownload: Long = 0
+    @Volatile private var warmed: Boolean = false
+    @Volatile private var readyThreadStarted: Boolean = false
+
     fun brief(topic: String, items: List<ShortItem>, pages: List<String> = emptyList()): String {
         val structured = ResearchBrief.spoken(topic, items)
         val nano = tryNanoDetailed(
@@ -32,9 +44,43 @@ object LocalBrain {
         return if (!nano.text.isNullOrBlank()) nano.text else "$local ${plainNote(nano.reason)}"
     }
 
+    fun converse(
+        userText: String,
+        history: List<Pair<String, String>>,
+        contextSummary: String,
+        foreground: Boolean
+    ): NanoFallback.Outcome {
+        if (!foreground) {
+            lastEngine = "extractive"
+            return NanoFallback.Outcome(
+                "I can think with Gemini Nano only while Watson is in front.",
+                "BACKGROUND_USE_BLOCKED",
+                false
+            )
+        }
+        val prompt = ConversationRoute.buildPrompt(userText, history, contextSummary)
+        val nano = tryNanoDetailed(prompt)
+        return if (!nano.text.isNullOrBlank()) {
+            lastEngine = "gemini-nano"
+            NanoFallback.Outcome(ConversationRoute.spokenReply(nano.text, userText), "ok", true)
+        } else {
+            lastEngine = "extractive"
+            NanoFallback.Outcome(
+                "I could not get a Gemini Nano reply. ${statusReport()}",
+                nano.reason,
+                false
+            )
+        }
+    }
+
     fun plainNote(reason: String): String {
         return when (reason) {
-            "DOWNLOADABLE", "DOWNLOADING" -> "Gemini Nano is still downloading, so I used the collected notes."
+            "DOWNLOADABLE" -> "Gemini Nano still needs downloading, so I used the collected notes."
+            "DOWNLOADING" -> if (downloadInProgress) {
+                "Gemini Nano is downloading, so I used the collected notes."
+            } else {
+                "Gemini Nano is not ready yet, so I used the collected notes."
+            }
             "UNAVAILABLE" -> "Gemini Nano is unavailable, so I used the collected notes."
             "TIMEOUT" -> "Gemini Nano timed out, so I used the collected notes."
             "BUSY" -> "Gemini Nano was busy, so I used the collected notes."
@@ -42,6 +88,70 @@ object LocalBrain {
             "PER_APP_BATTERY_USE_QUOTA_EXCEEDED" -> "Gemini Nano reached its quota, so I used the collected notes."
             else -> "Gemini Nano was not used, so I used the collected notes."
         }
+    }
+
+    fun statusText(
+        status: Int,
+        downloading: Boolean,
+        downloaded: Long,
+        total: Long,
+        error: String
+    ): String {
+        return when (status) {
+            com.google.mlkit.genai.common.FeatureStatus.AVAILABLE ->
+                "Gemini Nano is available."
+            com.google.mlkit.genai.common.FeatureStatus.DOWNLOADING -> {
+                val progress = if (total > 0) " ${((downloaded * 100) / total).coerceIn(0, 100)} percent." else ""
+                "Gemini Nano is downloading.$progress"
+            }
+            com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE ->
+                if (downloading) "Gemini Nano download has started."
+                else "Gemini Nano is downloadable. I am starting the download."
+            else -> {
+                val detail = error.ifBlank { "AICore did not report a usable model." }
+                "Gemini Nano is unavailable. $detail"
+            }
+        }
+    }
+
+    fun statusReport(): String {
+        return try {
+            val status = client().checkStatus().get(5, TimeUnit.SECONDS)
+            lastStatus = status
+            if (status == com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE) {
+                startDownload()
+            }
+            if (status == com.google.mlkit.genai.common.FeatureStatus.AVAILABLE) {
+                warmupIfNeeded()
+            }
+            statusText(status, downloadInProgress, bytesDownloaded, bytesToDownload, lastError)
+        } catch (error: Throwable) {
+            lastError = error.message ?: error.javaClass.simpleName
+            lastStatus = com.google.mlkit.genai.common.FeatureStatus.UNAVAILABLE
+            statusText(lastStatus, downloadInProgress, bytesDownloaded, bytesToDownload, lastError)
+        }
+    }
+
+    fun ensureReadyAsync() {
+        if (readyThreadStarted && (downloadInProgress || lastStatus == com.google.mlkit.genai.common.FeatureStatus.AVAILABLE)) {
+            return
+        }
+        readyThreadStarted = true
+        Thread {
+            try {
+                val status = client().checkStatus().get(5, TimeUnit.SECONDS)
+                lastStatus = status
+                when (status) {
+                    com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE -> startDownload()
+                    com.google.mlkit.genai.common.FeatureStatus.DOWNLOADING -> downloadInProgress = true
+                    com.google.mlkit.genai.common.FeatureStatus.AVAILABLE -> warmupIfNeeded()
+                    else -> lastError = lastError.ifBlank { "Feature status unavailable." }
+                }
+            } catch (error: Throwable) {
+                lastError = error.message ?: error.javaClass.simpleName
+                lastStatus = com.google.mlkit.genai.common.FeatureStatus.UNAVAILABLE
+            }
+        }.start()
     }
 
     fun summariseOne(site: String, reply: String, foreground: Boolean): NanoFallback.Outcome {
@@ -84,32 +194,95 @@ object LocalBrain {
         else NanoFallback.Outcome(local, nano.reason, false)
     }
 
-    private fun tryNano(prompt: String): String? = tryNanoDetailed(prompt).text
+    private fun client(): com.google.mlkit.genai.prompt.java.GenerativeModelFutures {
+        synchronized(lock) {
+            val existing = futures
+            if (existing != null) return existing
+            val created = com.google.mlkit.genai.prompt.Generation.getClient()
+            model = created
+            val wrapped = com.google.mlkit.genai.prompt.java.GenerativeModelFutures.from(created)
+            futures = wrapped
+            return wrapped
+        }
+    }
+
+    private fun startDownload() {
+        synchronized(lock) {
+            if (downloadInProgress) return
+            downloadInProgress = true
+            downloadStarted = true
+        }
+        try {
+            client().download(object : com.google.mlkit.genai.common.DownloadCallback {
+                override fun onDownloadStarted(bytesToDownload: Long) {
+                    this@LocalBrain.bytesToDownload = bytesToDownload
+                    downloadInProgress = true
+                    lastStatus = com.google.mlkit.genai.common.FeatureStatus.DOWNLOADING
+                }
+
+                override fun onDownloadProgress(totalBytesDownloaded: Long) {
+                    bytesDownloaded = totalBytesDownloaded
+                    downloadInProgress = true
+                }
+
+                override fun onDownloadCompleted() {
+                    downloadInProgress = false
+                    lastStatus = com.google.mlkit.genai.common.FeatureStatus.AVAILABLE
+                    lastError = ""
+                    warmupIfNeeded()
+                }
+
+                override fun onDownloadFailed(e: com.google.mlkit.genai.common.GenAiException) {
+                    downloadInProgress = false
+                    lastError = e.message ?: "Download failed with code ${e.errorCode}."
+                    lastStatus = com.google.mlkit.genai.common.FeatureStatus.UNAVAILABLE
+                }
+            })
+        } catch (error: Throwable) {
+            downloadInProgress = false
+            lastError = error.message ?: error.javaClass.simpleName
+        }
+    }
+
+    private fun warmupIfNeeded() {
+        if (warmed) return
+        try {
+            client().warmup().get(15, TimeUnit.SECONDS)
+            warmed = true
+        } catch (error: Throwable) {
+            lastError = error.message ?: error.javaClass.simpleName
+        }
+    }
 
     private fun tryNanoDetailed(prompt: String): NanoFallback.Outcome {
         return try {
-            val model = com.google.mlkit.genai.prompt.Generation.getClient()
-            val futures = com.google.mlkit.genai.prompt.java.GenerativeModelFutures.from(model)
-            val status = futures.checkStatus().get(3, TimeUnit.SECONDS)
+            val status = client().checkStatus().get(5, TimeUnit.SECONDS)
+            lastStatus = status
             if (status != com.google.mlkit.genai.common.FeatureStatus.AVAILABLE) {
                 val reason = when (status) {
-                    com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE -> "DOWNLOADABLE"
-                    com.google.mlkit.genai.common.FeatureStatus.DOWNLOADING -> "DOWNLOADING"
+                    com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE -> {
+                        startDownload()
+                        "DOWNLOADABLE"
+                    }
+                    com.google.mlkit.genai.common.FeatureStatus.DOWNLOADING -> {
+                        downloadInProgress = true
+                        "DOWNLOADING"
+                    }
                     else -> "UNAVAILABLE"
                 }
                 return NanoFallback.Outcome(null, reason, false)
             }
-            val response = futures.generateContent(prompt.take(2500)).get(10, TimeUnit.SECONDS)
+            warmupIfNeeded()
+            val response = client().generateContent(prompt.take(2500)).get(25, TimeUnit.SECONDS)
             val text = response.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
             NanoFallback.Outcome(text, if (text == null) "UNAVAILABLE" else "ok", text != null)
         } catch (error: Throwable) {
+            lastError = error.message ?: error.javaClass.simpleName
             val reason = NanoFallback.classify(error)
             if (reason == "BUSY") {
                 try {
                     Thread.sleep(800)
-                    val model = com.google.mlkit.genai.prompt.Generation.getClient()
-                    val futures = com.google.mlkit.genai.prompt.java.GenerativeModelFutures.from(model)
-                    val response = futures.generateContent(prompt.take(1800)).get(8, TimeUnit.SECONDS)
+                    val response = client().generateContent(prompt.take(1800)).get(15, TimeUnit.SECONDS)
                     val text = response.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
                     if (!text.isNullOrBlank()) return NanoFallback.Outcome(text, "ok", true)
                 } catch (_: Throwable) {

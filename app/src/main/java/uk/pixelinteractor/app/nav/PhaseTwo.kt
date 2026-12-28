@@ -72,6 +72,7 @@ class PhaseTwo(
     private val keptItems = mutableSetOf<Int>()
     private val pageOffsets = mutableMapOf("websites" to 0, "audio" to 0, "video" to 0)
     private var waitingForNextAi: Boolean = false
+    private val conversation = mutableListOf<Pair<String, String>>()
 
     fun trackOpenApp(pkg: String) {
         if (pkg.isBlank() || pkg == context.packageName) return
@@ -121,19 +122,37 @@ class PhaseTwo(
         if (multiAi.stage != uk.pixelinteractor.app.research.MultiAiLoop.Stage.IDLE && handleMultiAi(command, text, service)) {
             return true
         }
-        if (handleCollectedList(text)) return true
-        if (wantsThinking(text) && collectedItems.isNotEmpty()) {
+        if (command.kind == ParsedCommand.Kind.NANO_STATUS ||
+            text.lowercase() in setOf("nano status", "check nano", "is nano ready")
+        ) {
             background {
-                val thought = uk.pixelinteractor.app.research.LocalBrain.brief(
-                    store.snapshot().sessions.lastOrNull()?.criteria ?: "this research",
-                    collectedItems,
-                    fetchedPages
-                )
-                main.post {
-                    briefText = thought
-                    say(thought)
-                }
+                uk.pixelinteractor.app.research.LocalBrain.ensureReadyAsync()
+                val report = uk.pixelinteractor.app.research.LocalBrain.statusReport()
+                main.post { say(report) }
             }
+            return true
+        }
+        if (command.kind == ParsedCommand.Kind.NEW_CONVERSATION ||
+            text.lowercase() in setOf("new conversation", "clear chat", "clear conversation")
+        ) {
+            conversation.clear()
+            say("Conversation cleared.")
+            return true
+        }
+        if (command.kind == ParsedCommand.Kind.STOP_SPEAKING || text.equals("stop", true)) {
+            tts.stop()
+            say("Stopped.")
+            return true
+        }
+        if (command.kind == ParsedCommand.Kind.OPEN_SITE ||
+            uk.pixelinteractor.app.research.NamedSites.match(text) != null
+        ) {
+            openNamedSite(text)
+            return true
+        }
+        if (handleCollectedList(text)) return true
+        if (wantsThinking(text)) {
+            speakNano(text)
             return true
         }
         if (command.kind == ParsedCommand.Kind.READ_SCREEN ||
@@ -143,13 +162,6 @@ class PhaseTwo(
             return true
         }
         if (handsFree && handleHandsFree(text, service)) return true
-        if (briefText.isNotBlank() && (text.contains("?") || text.startsWith("what ") || text.startsWith("who ") || text.startsWith("why ") || text.startsWith("how "))) {
-            background {
-                val answer = uk.pixelinteractor.app.research.LocalBrain.answer(text, briefText, fetchedPages)
-                main.post { say(answer) }
-            }
-            return true
-        }
         if (handleCombined(text, service)) return true
         if (command.kind == ParsedCommand.Kind.LOOP_DONE) {
             sealLoop("You said done.")
@@ -201,6 +213,10 @@ class PhaseTwo(
         }
         if (!ModeGate.isContinuous(store.snapshot().watsonMode) && needsAdvice(command.kind)) {
             adviseThenWait(command, raw, service)
+            return true
+        }
+        if (uk.pixelinteractor.app.research.ConversationRoute.shouldConverse(command.kind, text)) {
+            speakNano(text)
             return true
         }
         return false
@@ -863,12 +879,8 @@ class PhaseTwo(
         if (looksLikeRequest(text)) {
             return false
         }
-        if (text.split(" ").size >= 3) {
-            if (ModeGate.isContinuous(store.snapshot().watsonMode)) {
-                say(OfflineReasoner.converse(store.snapshot(), store.today(), text))
-                return true
-            }
-            startResearch(text, text)
+        if (text.isNotBlank()) {
+            speakNano(text)
             return true
         }
         return false
@@ -953,9 +965,6 @@ class PhaseTwo(
             if (items.isEmpty()) {
                 items = OfflineJudge.shortlist(criteria, saved, 40)
             }
-            if (items.none { it.url.startsWith("http") }) {
-                items = (items + uk.pixelinteractor.app.reading.ReadingCore.starterResources(criteria)).distinctBy { it.title.lowercase() }
-            }
             if (NetworkCheck.online(context) && plan == null) {
                 val search = PageFetch.searchDuckDuckGo("$criteria accessible screen reader")
                 if (search.ok) {
@@ -1002,11 +1011,10 @@ class PhaseTwo(
         background {
             val saved = store.snapshot().items + store.snapshot().downloads
             var items = OfflineJudge.shortlist(criteria, saved, 40)
-            items = (uk.pixelinteractor.app.research.SourceDirectories.matching(criteria, 16) + items).distinctBy { it.title.lowercase() }
             if (NetworkCheck.online(context)) {
                 val search = PageFetch.searchDuckDuckGo(criteria)
                 if (!search.ok && search.error.isNotBlank()) {
-                    main.post { say(search.error + " I will use the directories and saved sources instead.") }
+                    main.post { say(search.error + " I will use saved sources if I have them.") }
                 } else if (search.ok) {
                     val hits = PageFetch.parseSearchHits(search.text, 40).map {
                         ShortItem(it.first, "Found on the web. Watson will read this page.", it.second, "web")
@@ -1020,9 +1028,6 @@ class PhaseTwo(
                     }
                     if (hits.isNotEmpty()) items = (items + hits).distinctBy { it.title.lowercase() }
                 }
-            }
-            if (items.none { it.url.startsWith("http") }) {
-                items = (items + uk.pixelinteractor.app.reading.ReadingCore.starterResources(criteria)).distinctBy { it.title.lowercase() }
             }
             val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(criteria, items, store.snapshot().siteFeedback)
             val rankedItems = advice.ranked.map { it.item }
@@ -1492,14 +1497,14 @@ class PhaseTwo(
         val mode = uk.pixelinteractor.app.reading.ReadingCore.inferMode(raw)
         say("I take this as $mode. I am preparing a reading list. I will not tap or control the phone.")
         background {
-            var items = uk.pixelinteractor.app.reading.ReadingCore.starterResources(topic)
+            var items = emptyList<ShortItem>()
             if (NetworkCheck.online(context)) {
                 val search = PageFetch.searchDuckDuckGo("$topic article blog youtube public domain")
                 if (search.ok) {
                     val hits = PageFetch.parseSearchHits(search.text, 40).map {
                         ShortItem(it.first, "Found for study. Watson will read, not tap.", it.second, "web")
                     }
-                    if (hits.isNotEmpty()) items = (hits + items).distinctBy { it.title.lowercase() }
+                    if (hits.isNotEmpty()) items = hits.distinctBy { it.title.lowercase() }
                 }
             }
             items.forEach { item ->
@@ -1512,6 +1517,10 @@ class PhaseTwo(
             store.saveCuratedList(topic, items.map { LinkNote(it.title, it.url, it.summary) }, items.size.coerceAtLeast(1))
             store.saveItinerary("$mode: $topic", items.map { it.title })
             main.post {
+                if (items.isEmpty()) {
+                    say("I could not find study sources for $topic. Ask me the question and I will answer from Gemini Nano.")
+                    return@post
+                }
                 showShortlist(items, !sandbox())
                 say("Study list saved with ${items.size} items. I will judge 1 to 5 minutes for each. Say next one to advance.")
                 readExploreItem(items.first(), 0, items.size)
@@ -2384,6 +2393,41 @@ class PhaseTwo(
         }
         say(applied.second)
         return true
+    }
+
+    private fun speakNano(text: String) {
+        background {
+            val contextSummary = buildString {
+                if (briefText.isNotBlank()) append("Research brief: ${briefText.take(400)}. ")
+                val place = store.snapshot().lastPlace.ifBlank { store.snapshot().lastApp }
+                if (place.isNotBlank()) append("Active place: $place.")
+            }
+            val outcome = uk.pixelinteractor.app.research.LocalBrain.converse(
+                text,
+                conversation.toList(),
+                contextSummary,
+                uk.pixelinteractor.app.WatsonSession.watsonInForeground
+            )
+            val reply = outcome.text?.takeIf { it.isNotBlank() }
+                ?: "I could not get a Gemini Nano reply. ${uk.pixelinteractor.app.research.LocalBrain.statusReport()}"
+            conversation += text to reply
+            val trimmed = uk.pixelinteractor.app.research.ConversationRoute.trimHistory(conversation)
+            conversation.clear()
+            conversation.addAll(trimmed)
+            main.post { say(reply) }
+        }
+    }
+
+    private fun openNamedSite(text: String) {
+        val site = uk.pixelinteractor.app.research.NamedSites.match(text) ?: return
+        val embedded = uk.pixelinteractor.app.WatsonSession.openEmbedded
+        if (embedded != null) {
+            uk.pixelinteractor.app.WatsonSession.embeddedPrompt = ""
+            embedded(site.url, site.name, "")
+            say("Opening ${site.name}.")
+        } else {
+            openUrl(site.url, "Opening ${site.name}.")
+        }
     }
 
     private fun wantsThinking(text: String): Boolean {

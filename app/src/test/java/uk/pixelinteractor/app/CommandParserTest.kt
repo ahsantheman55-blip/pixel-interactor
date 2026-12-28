@@ -94,7 +94,7 @@ class CommandParserTest {
         assertEquals(ParsedCommand.Kind.CARRY_ON_RESEARCH, CommandParser.parse("can we carry on with that research").kind)
         assertEquals(ParsedCommand.Kind.LOST_REROUTE, CommandParser.parse("I'm lost").kind)
         assertEquals(ParsedCommand.Kind.LIKE_THIS, CommandParser.parse("I like this").kind)
-        assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("find a really good accessible introduction to C++").kind)
+        assertEquals(ParsedCommand.Kind.UNKNOWN, CommandParser.parse("find a really good accessible introduction to C++").kind)
         assertEquals(ParsedCommand.Kind.SCREEN_READER_REFUSED, CommandParser.parse("full screen reader").kind)
         assertEquals(ParsedCommand.Kind.YOUTUBE_REFUSED, CommandParser.parse("open youtube history").kind)
         assertEquals(ParsedCommand.Kind.ASK_GROK, CommandParser.parse("ring grok").kind)
@@ -102,11 +102,11 @@ class CommandParserTest {
         assertEquals("about accessible c++", CommandParser.parse("ring grok about accessible C++").argument)
         assertEquals(ParsedCommand.Kind.SKIP_GROK, CommandParser.parse("don't ring Grok").kind)
         assertEquals(ParsedCommand.Kind.SKIP_GROK, CommandParser.parse("don't use Grok").kind)
-        assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("find a C++ introduction don't ring Grok").kind)
+        assertEquals(ParsedCommand.Kind.UNKNOWN, CommandParser.parse("find a C++ introduction don't ring Grok").kind)
         assertEquals(ParsedCommand.Kind.FOLLOW_PLAN, CommandParser.parse("follow the plan").kind)
         assertEquals(true, GrokGate.refuses("don't ring Grok"))
         assertEquals(true, GrokGate.asksAgain("ring grok about history"))
-        assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("the earliest interesting pottery found by archaeologists").kind)
+        assertEquals(ParsedCommand.Kind.UNKNOWN, CommandParser.parse("the earliest interesting pottery found by archaeologists").kind)
         assertEquals(ParsedCommand.Kind.RECALL_LIST, CommandParser.parse("recall the pottery list").kind)
         assertEquals(ParsedCommand.Kind.RECALL_LIST, CommandParser.parse("recalling the pottery list").kind)
         assertEquals(ParsedCommand.Kind.RECALL_DAY, CommandParser.parse("where do things stand").kind)
@@ -582,11 +582,84 @@ class CommandParserTest {
 
         val collected = uk.pixelinteractor.app.research.ResearchBrief.spoken("pottery", items)
         assertTrue(collected.contains("Research brief"))
-        assertTrue(uk.pixelinteractor.app.research.LocalBrain.plainNote("DOWNLOADING").contains("downloading"))
+        assertTrue(
+            uk.pixelinteractor.app.research.LocalBrain.plainNote("DOWNLOADING").contains("downloading") ||
+                uk.pixelinteractor.app.research.LocalBrain.plainNote("DOWNLOADING").contains("not ready")
+        )
         assertTrue(uk.pixelinteractor.app.research.LocalBrain.plainNote("UNAVAILABLE").contains("unavailable"))
         assertTrue(uk.pixelinteractor.app.research.LocalBrain.plainNote("TIMEOUT").contains("timed out"))
         val tail = "OLD START " + "x".repeat(3200) + " NEW ANSWER AT THE END."
         val summary = uk.pixelinteractor.app.research.NanoFallback.localSummary("Claude", tail)
         assertTrue(summary.contains("NEW ANSWER") || summary.contains("Claude"))
+    }
+
+    @Test
+    fun watson083NanoConversation() {
+        val natural = "I have been thinking about the museum visit and go on Wikipedia later, what should I ask first?"
+        val parsed = CommandParser.parse(natural)
+        assertEquals(ParsedCommand.Kind.UNKNOWN, parsed.kind)
+        assertTrue(
+            uk.pixelinteractor.app.research.ConversationRoute.shouldConverse(parsed.kind, natural)
+        )
+        assertTrue(
+            uk.pixelinteractor.app.research.ConversationRoute.shouldConverse(
+                ParsedCommand.Kind.UNKNOWN,
+                "What is the weather like for a walk?"
+            )
+        )
+        assertEquals(ParsedCommand.Kind.OPEN_SITE, CommandParser.parse("go on wikipedia").kind)
+        assertEquals(ParsedCommand.Kind.OPEN_SITE, CommandParser.parse("go to wikipedia").kind)
+        assertEquals(ParsedCommand.Kind.OPEN_SITE, CommandParser.parse("open wikipedia").kind)
+        assertEquals("wikipedia", uk.pixelinteractor.app.research.NamedSites.match("go on wikipedia")?.name)
+        assertEquals(ParsedCommand.Kind.SOURCE_DIRECTORY, CommandParser.parse("source directories").kind)
+        assertEquals(ParsedCommand.Kind.SOURCE_DIRECTORY, CommandParser.parse("directory search").kind)
+        assertEquals(ParsedCommand.Kind.NANO_STATUS, CommandParser.parse("nano status").kind)
+        assertEquals(ParsedCommand.Kind.NEW_CONVERSATION, CommandParser.parse("new conversation").kind)
+        assertEquals(ParsedCommand.Kind.GO_TO_SLEEP, CommandParser.parse("go to sleep").kind)
+        assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("research pottery").kind)
+
+        val history = (1..10).map { "ask $it" to "reply $it" }
+        val trimmed = uk.pixelinteractor.app.research.ConversationRoute.trimHistory(history)
+        assertEquals(8, trimmed.size)
+        assertEquals("ask 3", trimmed.first().first)
+        val prompt = uk.pixelinteractor.app.research.ConversationRoute.buildPrompt(
+            "What should I ask first?",
+            trimmed,
+            "Research brief: pottery."
+        )
+        assertTrue(prompt.contains("Never echo"))
+        assertTrue(prompt.contains("background context"))
+        assertTrue(prompt.contains("What should I ask first?"))
+        assertTrue(prompt.contains("Research brief: pottery."))
+        val echoed = uk.pixelinteractor.app.research.ConversationRoute.spokenReply(natural, natural)
+        assertTrue(!echoed.contains(natural))
+
+        val available = uk.pixelinteractor.app.research.LocalBrain.statusText(
+            com.google.mlkit.genai.common.FeatureStatus.AVAILABLE, false, 0, 0, ""
+        )
+        assertTrue(available.contains("available"))
+        val downloadable = uk.pixelinteractor.app.research.LocalBrain.statusText(
+            com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE, false, 0, 0, ""
+        )
+        assertTrue(downloadable.contains("download"))
+        assertTrue(!downloadable.contains("still downloading"))
+        val downloading = uk.pixelinteractor.app.research.LocalBrain.statusText(
+            com.google.mlkit.genai.common.FeatureStatus.DOWNLOADING, true, 50, 100, ""
+        )
+        assertTrue(downloading.contains("downloading"))
+        assertTrue(downloading.contains("50"))
+        val unavailable = uk.pixelinteractor.app.research.LocalBrain.statusText(
+            com.google.mlkit.genai.common.FeatureStatus.UNAVAILABLE, false, 0, 0, "AICore missing"
+        )
+        assertTrue(unavailable.contains("unavailable"))
+        assertTrue(unavailable.contains("AICore missing"))
+        assertEquals("BUSY", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("BUSY")))
+        assertEquals("UNAVAILABLE", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("no model")))
+        val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(
+            "wikipedia pottery",
+            listOf(ShortItem("A page", "Found on the web.", "https://example.org/pottery", "web")),
+            emptyList()
+        )
+        assertTrue(!advice.spoken.contains("directories"))
     }
 }

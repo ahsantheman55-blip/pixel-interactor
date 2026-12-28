@@ -275,12 +275,6 @@ class Navigator(
                 } else if (looksLikeTypingRequest(command.argument)) {
                     dialog = Dialog.WAIT_CONFIRM
                     say("What do you want to type? Say confirmed to start.")
-                } else if (looksLikeResearch(command.argument) ||
-                    uk.pixelinteractor.app.research.ResearchPhrases.looksLikeResearch(command.argument)
-                ) {
-                    say("I understood a research request: ${command.argument}.")
-                    phaseTwo?.handle(ParsedCommand(ParsedCommand.Kind.RESEARCH, command.argument), raw, service)
-                        ?: say("I did not catch a command. Say what can you do.")
                 } else if (phaseTwo?.handleLoose(raw.ifBlank { command.argument }) == true) {
                     // Off-topic return or local conversation.
                 } else {

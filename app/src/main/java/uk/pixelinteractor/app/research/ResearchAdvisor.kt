@@ -18,7 +18,6 @@ object ResearchAdvisor {
         val first = ranked.firstOrNull()
         val bits = mutableListOf<String>()
         bits += "I went looking for $topic and compared the sources I could reach."
-        bits += SourceDirectories.spokenChoice(topic)
         bits += SourceGrader.spokenTop(ranked)
         bits += "For deep research I suggest this path."
         if (scholarly.isNotEmpty()) {
