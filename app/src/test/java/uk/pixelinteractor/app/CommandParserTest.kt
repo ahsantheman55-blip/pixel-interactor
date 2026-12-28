@@ -5,6 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.pixelinteractor.app.music.MusicRecommender
 import uk.pixelinteractor.app.nav.CommandParser
+import uk.pixelinteractor.app.nav.HeardRoute
 import uk.pixelinteractor.app.nav.ParsedCommand
 import uk.pixelinteractor.app.profile.FieldMatcher
 import uk.pixelinteractor.app.research.DayRecall
@@ -585,7 +586,7 @@ class CommandParserTest {
     fun watson083NanoConversation() {
         val natural = "I have been thinking about the museum visit and go on Wikipedia later, what should I ask first?"
         val parsed = CommandParser.parse(natural)
-        assertEquals(ParsedCommand.Kind.UNKNOWN, parsed.kind)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, parsed.kind)
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("go on wikipedia").kind)
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("go to wikipedia").kind)
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("open wikipedia").kind)
@@ -843,5 +844,135 @@ class CommandParserTest {
         assertEquals("web-search", uk.pixelinteractor.app.research.StuckSearch.nextAttempt())
         assertTrue(uk.pixelinteractor.app.research.StuckSearch.resumeSpoken().contains("Coming back"))
         assertTrue(uk.pixelinteractor.app.research.StuckSearch.resumeSpoken().contains("youtube-search"))
+    }
+
+    @Test
+    fun watson088NaturalExploreRouting() {
+        fun appRoute(
+            raw: String,
+            state: uk.pixelinteractor.app.nav.HeardRoute.State = uk.pixelinteractor.app.nav.HeardRoute.State()
+        ): uk.pixelinteractor.app.nav.HeardRoute.Decision {
+            val cleaned = uk.pixelinteractor.app.research.RequestCleaner.cleanUtterance(raw).ifBlank { raw }
+            CommandParser.parse(cleaned)
+            return uk.pixelinteractor.app.nav.HeardRoute.decide(cleaned, state)
+        }
+
+        data class Case(
+            val spoken: String,
+            val action: uk.pixelinteractor.app.nav.HeardRoute.Action,
+            val topicContains: String = "",
+            val state: uk.pixelinteractor.app.nav.HeardRoute.State = uk.pixelinteractor.app.nav.HeardRoute.State()
+        )
+
+        val cases = listOf(
+            Case("search for deep military strategy", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "deep military strategy"),
+            Case("I want to explore deep military strategy", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "deep military strategy"),
+            Case("Wikipedia, deep military strategy", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH, "deep military strategy"),
+            Case("tell me about Saladin on Wikipedia", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH, "Saladin"),
+            Case("YouTube Bach cello suites", uk.pixelinteractor.app.nav.HeardRoute.Action.YOUTUBE_SEARCH, "Bach cello suites"),
+            Case("wiki pedia saladin", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH, "saladin"),
+            Case("look up wikipedian about crusades", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH, "crusades"),
+            Case("you tube romantic classical music", uk.pixelinteractor.app.nav.HeardRoute.Action.YOUTUBE_SEARCH, "romantic classical music"),
+            Case("what is quantum computing", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "quantum computing"),
+            Case("find me roman pottery", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "roman pottery"),
+            Case("can you find the battle of hastings", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "battle of hastings"),
+            Case("look up Ada Lovelace", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "Ada Lovelace"),
+            Case("Watson tell me about Nelson", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "Nelson"),
+            Case("deep military strategy", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "deep military strategy"),
+            Case("tell me about chess openings", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "chess openings"),
+            Case("search for skipper boats", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "skipper boats"),
+            Case(
+                "search for Bach cello suites must include Pablo Casals must not include shorts",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE,
+                "Bach cello suites"
+            ),
+            Case(
+                "tell me about Saladin on Wikipedia must include crusades must not include game",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH,
+                "Saladin"
+            ),
+            Case("Wikipedia", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_HOME),
+            Case("go on wikipedia", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_HOME),
+            Case("search", uk.pixelinteractor.app.nav.HeardRoute.Action.ASK_TOPIC),
+            Case("look up", uk.pixelinteractor.app.nav.HeardRoute.Action.ASK_TOPIC),
+            Case("stop", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("go to sleep", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("come back", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("skip this", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("back to the article", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("trust this site", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("avoid this site", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("add this to December", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("list my playlists", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("read my book", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case(
+                "number 2",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.RESULT_PICK,
+                state = uk.pixelinteractor.app.nav.HeardRoute.State(listActive = true, listSize = 5)
+            ),
+            Case(
+                "must not include shorts",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.CURATION_FOLLOW_UP,
+                state = uk.pixelinteractor.app.nav.HeardRoute.State(listActive = true, listSize = 5)
+            ),
+            Case(
+                "Saladin",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE,
+                "Saladin",
+                uk.pixelinteractor.app.nav.HeardRoute.State(awaitingTopic = true)
+            ),
+            Case("web search for TalkBack Pixel help", uk.pixelinteractor.app.nav.HeardRoute.Action.WEB_SEARCH, "TalkBack Pixel help"),
+            Case("open youtube history", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL)
+        )
+        assertTrue(cases.size >= 25)
+        for (case in cases) {
+            val decision = appRoute(case.spoken, case.state)
+            assertEquals(case.spoken, case.action, decision.action)
+            if (case.topicContains.isNotBlank()) {
+                assertTrue(
+                    "${case.spoken} topic was ${decision.topic}",
+                    decision.topic.contains(case.topicContains, ignoreCase = true)
+                )
+            }
+            if (case.topicContains.contains("deep")) {
+                assertTrue(decision.topic.contains("deep", ignoreCase = true))
+            }
+        }
+
+        val filtered = appRoute("search for Bach cello suites must include Pablo Casals must not include shorts")
+        assertEquals(listOf("Pablo Casals"), filtered.filters.mustInclude)
+        assertEquals(listOf("shorts"), filtered.filters.mustExclude)
+        assertTrue(filtered.fallbackWeb)
+
+        val wikiFiltered = appRoute("tell me about Saladin on Wikipedia must include crusades must not include game")
+        assertEquals(listOf("crusades"), wikiFiltered.filters.mustInclude)
+        assertEquals(listOf("game"), wikiFiltered.filters.mustExclude)
+
+        val skipper = uk.pixelinteractor.app.research.CurationEngine.parse("search for skipper boats")
+        assertTrue(skipper.mustExclude.isEmpty())
+        assertTrue(skipper.query.contains("skipper"))
+
+        assertEquals("deep military strategy", uk.pixelinteractor.app.research.RequestCleaner.topicFrom("search for deep military strategy"))
+        assertTrue(uk.pixelinteractor.app.research.RequestCleaner.keywords("What is the deep military strategy of Rome?").contains("deep"))
+        assertTrue(!uk.pixelinteractor.app.research.RequestCleaner.keywords("What is the deep military strategy of Rome?").contains("what"))
+
+        val idleFail = uk.pixelinteractor.app.nav.HeardRoute.unhandledSpoken("mmm", listActive = false)
+        assertTrue(idleFail.contains("I heard: mmm"))
+        assertTrue(!idleFail.contains("a number"))
+        val listFail = uk.pixelinteractor.app.nav.HeardRoute.unhandledSpoken("mmm", listActive = true)
+        assertTrue(listFail.contains("a number"))
+
+        assertEquals(ParsedCommand.Kind.STOP_SPEAKING, CommandParser.parse("stop").kind)
+        assertEquals(ParsedCommand.Kind.GO_TO_SLEEP, CommandParser.parse("go to sleep").kind)
+        assertEquals(ParsedCommand.Kind.SKIP_THIS, CommandParser.parse("skip this").kind)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("Wikipedia").kind)
+        assertEquals("", CommandParser.parse("Wikipedia").argument)
+        assertEquals(ParsedCommand.Kind.RETURN_ARTICLE, CommandParser.parse("back to wikipedia").kind)
+        assertEquals(ParsedCommand.Kind.YOUTUBE_REFUSED, CommandParser.parse("open youtube history").kind)
+        assertEquals(
+            uk.pixelinteractor.app.nav.HeardRoute.Action.UNHANDLED,
+            appRoute("number 2").action
+        )
+        assertTrue(!HeardRoute.unhandledSpoken("number 2", listActive = false).contains("a number"))
     }
 }

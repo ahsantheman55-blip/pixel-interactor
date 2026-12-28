@@ -1,9 +1,9 @@
-# Note for Ahsan: Watson 0.8.7 standalone
+# Note for Ahsan: Watson 0.8.8 standalone
 
-Watson 0.8.7 is ready as `watson-0.8.7-standalone.apk`. The package is `com.ahsan.watson087`, and the name on the phone is Watson 0.8.7. It installs beside the older Watson. It does not replace it.
+Watson 0.8.8 is ready as `watson-0.8.8-standalone.apk`. The package is `com.ahsan.watson087`, and the name on the phone is Watson 0.8.8. It updates the 0.8.7 standalone app.
 
 This build was not tested on your phone.
 
-The features are the same as Watson 0.8.7. Tap Listen / Speak to Watson, then speak. Turn on the accessibility service named Watson 0.8.7 if you want those actions. TalkBack stays in charge.
+Tap Listen / Speak to Watson, then speak. You can ask in ordinary words, such as search for deep military strategy, or name Wikipedia or YouTube anywhere in the question. If Watson cannot use what it heard, it will say the words it received. Turn on the accessibility service named Watson 0.8.8 if you want those actions. TalkBack stays in charge.
 
-Copy the APK to the Pixel, open it, allow the install, allow the microphone, and turn on Watson 0.8.7 in accessibility settings if needed.
+Copy the APK to the Pixel, open it, allow the install, allow the microphone, and turn on Watson 0.8.8 in accessibility settings if needed.

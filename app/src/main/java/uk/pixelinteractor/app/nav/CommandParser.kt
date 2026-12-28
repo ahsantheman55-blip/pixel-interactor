@@ -192,18 +192,18 @@ object CommandParser {
             }
         }
 
-        uk.pixelinteractor.app.research.WikipediaReader.extractTopic(text)?.let {
-            return ParsedCommand(ParsedCommand.Kind.WIKI_LOOKUP, it)
-        }
-        if (uk.pixelinteractor.app.research.WikipediaReader.isHomeRequest(text)) {
-            return ParsedCommand(ParsedCommand.Kind.WIKI_LOOKUP, "")
-        }
         if (text in setOf(
                 "back to the article", "back to wikipedia", "return to the article",
                 "resume the article", "go back to where we were"
             )
         ) {
             return ParsedCommand(ParsedCommand.Kind.RETURN_ARTICLE)
+        }
+        uk.pixelinteractor.app.research.WikipediaReader.extractTopic(text)?.let {
+            return ParsedCommand(ParsedCommand.Kind.WIKI_LOOKUP, it)
+        }
+        if (uk.pixelinteractor.app.research.WikipediaReader.isHomeRequest(text)) {
+            return ParsedCommand(ParsedCommand.Kind.WIKI_LOOKUP, "")
         }
         if (text in setOf("read more", "next section", "keep reading")) {
             return ParsedCommand(ParsedCommand.Kind.READ_MORE)
@@ -487,6 +487,12 @@ object CommandParser {
         if (text == "search youtube" || text == "play" || text == "open youtube") {
             return ParsedCommand(ParsedCommand.Kind.YOUTUBE_SEARCH, "")
         }
+        if (uk.pixelinteractor.app.research.RequestCleaner.mentionsYoutube(text) &&
+            text !in setOf("back to youtube", "back to the video", "resume video")
+        ) {
+            val topic = uk.pixelinteractor.app.research.RequestCleaner.youtubeTopic(text)
+            return ParsedCommand(ParsedCommand.Kind.YOUTUBE_SEARCH, topic)
+        }
         if (text.startsWith("shuffle ")) {
             return ParsedCommand(ParsedCommand.Kind.SHUFFLE_PLAYLIST, text.removePrefix("shuffle ").trim())
         }
@@ -496,7 +502,9 @@ object CommandParser {
         if (text.startsWith("switch to ") || text.startsWith("now ") && text.contains("documentar")) {
             return ParsedCommand(ParsedCommand.Kind.TANGENT, text.substringAfter(" ").trim())
         }
-        if (text.contains("chess") || text.contains("pgn") || text.contains("test game")) {
+        if (text == "chess" || text.startsWith("play chess") || text.startsWith("chess ") ||
+            text.contains("pgn") || text.contains("test game") || text.contains("chess diagram")
+        ) {
             return ParsedCommand(ParsedCommand.Kind.CHESS, text)
         }
         if (text.startsWith("look on the internet with my input")) {

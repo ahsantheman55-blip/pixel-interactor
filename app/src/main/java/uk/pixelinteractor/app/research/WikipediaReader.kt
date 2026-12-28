@@ -104,12 +104,21 @@ object WikipediaReader {
             val topic = match.groupValues[1].trim()
             if (topic.isNotBlank()) return topic
         }
+        if (RequestCleaner.mentionsWikipedia(text) &&
+            text !in setOf("back to wikipedia", "back to the article", "return to the article")
+        ) {
+            val topic = RequestCleaner.topicFrom(raw)
+            if (topic.isNotBlank()) return topic
+        }
         return null
     }
 
     fun isHomeRequest(raw: String): Boolean {
         val text = normalise(raw)
-        return text in setOf("go on wikipedia", "go to wikipedia", "open wikipedia", "wikipedia")
+        return text in setOf(
+            "go on wikipedia", "go to wikipedia", "open wikipedia", "wikipedia",
+            "wiki pedia", "wikipedian", "open wiki pedia"
+        ) || RequestCleaner.isWikiHome(raw)
     }
 
     fun lookup(topic: String): Article? {

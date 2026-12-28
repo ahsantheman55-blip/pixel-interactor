@@ -284,12 +284,12 @@ class Navigator(
                 } else if (phaseTwo?.handleLoose(raw.ifBlank { command.argument }) == true) {
                     // Off-topic return or local conversation.
                 } else {
-                    say("I did not catch a command. Say what can you do.")
+                    say(HeardRoute.unhandledSpoken(raw.ifBlank { command.argument }, phaseTwo?.listIsActive() == true))
                 }
             }
             else -> {
                 if (phaseTwo?.handle(command, raw, service) != true) {
-                    say("I did not catch a command. Say what can you do.")
+                    say(HeardRoute.unhandledSpoken(raw.ifBlank { command.argument }, phaseTwo?.listIsActive() == true))
                 }
             }
         }
@@ -538,7 +538,8 @@ class Navigator(
     }
 
     private fun looksLikeTypingRequest(text: String): Boolean {
-        return text.contains("type") || text.contains("text box") || text.contains("edit box")
+        val value = text.lowercase()
+        return value.startsWith("type ") || value == "type" || value.contains("text box") || value.contains("edit box")
     }
 
     private fun commandList(): String {
