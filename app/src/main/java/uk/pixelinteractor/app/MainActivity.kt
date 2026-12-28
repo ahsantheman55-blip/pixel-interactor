@@ -246,9 +246,11 @@ class MainActivity : AppCompatActivity() {
     private fun bindTalk() {
         val web = findViewById<android.webkit.WebView>(R.id.pageWeb)
         lateinit var controller: uk.pixelinteractor.app.talk.TalkController
-        val driver = uk.pixelinteractor.app.talk.PageDriver(web) { snap ->
-            runOnUiThread { controller.onPage(snap) }
-        }
+        val driver = uk.pixelinteractor.app.talk.PageDriver(
+            web,
+            onPage = { snap -> runOnUiThread { controller.onPage(snap) } },
+            onError = { message -> runOnUiThread { controller.onLoadError(message) } }
+        )
         driver.prepare()
         pageDriver = driver
         controller = uk.pixelinteractor.app.talk.TalkController(
@@ -260,6 +262,7 @@ class MainActivity : AppCompatActivity() {
                 setStatus(text)
                 WatsonSession.speak(this, text)
             },
+            stopSpeech = { WatsonSession.tts.stop() },
             background = { block -> Thread(block).start() }
         )
         talk = controller

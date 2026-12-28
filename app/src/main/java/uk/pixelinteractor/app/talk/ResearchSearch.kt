@@ -6,44 +6,92 @@ import uk.pixelinteractor.app.research.CurationEngine
 import uk.pixelinteractor.app.research.RuleBook
 import uk.pixelinteractor.app.research.WebSearch
 import uk.pixelinteractor.app.research.WikipediaReader
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Base64
 
 object ResearchSearch {
     data class Hit(val title: String, val url: String, val snippet: String, val source: String)
 
-    fun search(query: String, filters: CurationEngine.Filters, rules: RuleBook): Pair<List<Hit>, String> {
-        val wiki = WikipediaReader.searchCandidates(query).map {
-            Hit(it.title, it.url, it.snippet, "Wikipedia")
+    fun search(query: String, filters: CurationEngine.Filters, rules: RuleBook, webOnly: Boolean = false): Pair<List<Hit>, String> {
+        val web = WebSearch.search(query).map { Hit(it.title, decodeUrl(it.url), it.snippet, "web") }
+        if (webOnly) {
+            return curate(web, filters, rules, interleaveSources = false)
         }
-        val web = WebSearch.search(query).map { Hit(it.title, it.url, it.snippet, "web") }
+        val wiki = WikipediaReader.searchCandidates(query).map { Hit(it.title, it.url, it.snippet, "Wikipedia") }
         val cross = crossref(query)
-        val pool = (wiki + web + cross).map {
-            CurationEngine.Item(it.title, it.snippet, it.url, source = it.source)
+        return curate(web + wiki + cross, filters, rules, interleaveSources = true)
+    }
+
+    fun googleUrl(query: String): String =
+        "https://www.google.com/search?q=${enc(query)}&hl=en-GB"
+
+    fun bingUrl(query: String): String =
+        "https://www.bing.com/search?q=${enc(query)}"
+
+    fun duckUrl(query: String): String =
+        "https://html.duckduckgo.com/html/?q=${enc(query)}"
+
+    fun decodeUrl(href: String): String {
+        return try {
+            val uri = java.net.URI(href)
+            val query = uri.query.orEmpty()
+            fun param(name: String): String? {
+                return query.split("&").mapNotNull {
+                    val parts = it.split("=", limit = 2)
+                    if (parts.size == 2 && parts[0] == name) URLDecoder.decode(parts[1], "UTF-8") else null
+                }.firstOrNull()
+            }
+            param("uddg")?.let { return it }
+            if (uri.path == "/url") param("q")?.let { return it }
+            param("u")?.let { raw ->
+                if (raw.startsWith("a1")) {
+                    val decoded = String(Base64.getUrlDecoder().decode(pad(raw.substring(2))), Charsets.UTF_8)
+                    if (decoded.startsWith("http")) return decoded
+                }
+            }
+            href
+        } catch (_: Exception) {
+            href
         }
-        val curated = CurationEngine.apply(pool, filters, rules, keep = 5)
-        val hits = curated.items.map { item ->
-            Hit(item.title, item.url, item.snippet, item.source)
+    }
+
+    private fun interleave(web: List<Hit>, wiki: List<Hit>, cross: List<Hit>): List<Hit> {
+        val out = mutableListOf<Hit>()
+        out += web.take(2)
+        out += wiki.take(2)
+        out += cross.take(1)
+        val rest = (web.drop(2) + wiki.drop(2) + cross.drop(1))
+        for (hit in rest) {
+            if (out.size >= 8) break
+            if (out.none { it.url == hit.url }) out += hit
         }
+        return out.distinctBy { it.url }
+    }
+
+    private fun curate(
+        hits: List<Hit>,
+        filters: CurationEngine.Filters,
+        rules: RuleBook,
+        interleaveSources: Boolean
+    ): Pair<List<Hit>, String> {
+        val pool = hits.map { CurationEngine.Item(it.title, it.snippet, it.url, source = it.source) }
+        val curated = CurationEngine.apply(pool, filters, rules, keep = pool.size.coerceAtLeast(1))
+        val kept = curated.items.map { item -> Hit(item.title, item.url, item.snippet, item.source) }
+        val ordered = if (interleaveSources) {
+            interleave(
+                kept.filter { it.source == "web" },
+                kept.filter { it.source == "Wikipedia" },
+                kept.filter { it.source == "Crossref" }
+            )
+        } else kept
         val report = if (filters.mustInclude.isNotEmpty() || filters.mustExclude.isNotEmpty()) curated.report else ""
-        return hits to report
-    }
-
-    fun webEmpty(query: String): Boolean = WebSearch.search(query).isEmpty()
-
-    fun serpUrl(query: String): String {
-        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
-        return "https://html.duckduckgo.com/html/?q=$encoded"
-    }
-
-    fun googleUrl(query: String): String {
-        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
-        return "https://www.google.com/search?q=$encoded"
+        return ordered.take(5) to report
     }
 
     private fun crossref(query: String): List<Hit> {
-        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
-        val raw = PageFetch.get("https://api.crossref.org/works?query=$encoded&rows=5")
+        val raw = PageFetch.get("https://api.crossref.org/works?query=${enc(query)}&rows=5")
         if (!raw.ok || raw.text.isBlank()) return emptyList()
         return try {
             val items = JSONObject(raw.text).optJSONObject("message")?.optJSONArray("items") ?: return emptyList()
@@ -57,5 +105,13 @@ object ResearchSearch {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun enc(query: String) = URLEncoder.encode(query, StandardCharsets.UTF_8)
+
+    private fun pad(value: String): String {
+        var out = value.replace('-', '+').replace('_', '/')
+        while (out.length % 4 != 0) out += "="
+        return out
     }
 }

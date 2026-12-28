@@ -3,6 +3,8 @@ package uk.pixelinteractor.app.talk
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONArray
@@ -10,14 +12,16 @@ import org.json.JSONObject
 
 class PageDriver(
     private val webView: WebView,
-    private val onPage: (Snapshot) -> Unit
+    private val onPage: (Snapshot) -> Unit,
+    private val onError: (String) -> Unit = {}
 ) {
+    data class Link(val title: String, val url: String, val index: Int)
     data class Snapshot(
         val title: String,
         val url: String,
         val text: String,
         val headings: List<String>,
-        val links: List<Pair<String, String>>,
+        val links: List<Link>,
         val controls: List<String>
     )
 
@@ -26,6 +30,8 @@ class PageDriver(
         private set
     var pageOpen: Boolean = false
         private set
+    private var lastFinishedUrl: String = ""
+    private var lastFinishedAt: Long = 0
 
     @SuppressLint("SetJavaScriptEnabled")
     fun prepare() {
@@ -33,15 +39,27 @@ class PageDriver(
         webView.settings.domStorageEnabled = true
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
+                val loaded = url.orEmpty()
+                val now = System.currentTimeMillis()
+                if (loaded == lastFinishedUrl && now - lastFinishedAt < 1200) return
+                lastFinishedUrl = loaded
+                lastFinishedAt = now
                 pageOpen = true
                 webView.visibility = android.view.View.VISIBLE
                 refresh { snap -> if (snap != null) onPage(snap) }
+            }
+
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                if (request?.isForMainFrame == true) {
+                    onError("The page did not load. ${error?.description ?: "The site could not be opened."}")
+                }
             }
         }
     }
 
     fun open(url: String) {
         pageOpen = true
+        lastFinishedUrl = ""
         webView.visibility = android.view.View.VISIBLE
         webView.loadUrl(url)
     }
@@ -59,6 +77,7 @@ class PageDriver(
     }
 
     fun reload() {
+        lastFinishedUrl = ""
         webView.reload()
     }
 
@@ -76,20 +95,23 @@ class PageDriver(
         }
     }
 
-    fun extractSerp(done: (List<Pair<String, String>>) -> Unit) {
+    fun extractSerp(done: (consent: Boolean, hits: List<Pair<String, String>>) -> Unit) {
         eval(PageScripts.SERP) { raw ->
             val hits = mutableListOf<Pair<String, String>>()
+            var consent = false
             try {
-                val array = JSONArray(raw)
+                val obj = JSONObject(raw)
+                consent = obj.optBoolean("consent")
+                val array = obj.optJSONArray("hits") ?: JSONArray()
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
                     val title = item.optString("title")
-                    val url = item.optString("url")
+                    val url = ResearchSearch.decodeUrl(item.optString("url"))
                     if (title.isNotBlank() && url.startsWith("http")) hits += title to url
                 }
             } catch (_: Exception) {
             }
-            done(hits)
+            done(consent, hits)
         }
     }
 
@@ -101,11 +123,11 @@ class PageDriver(
             for (i in 0 until headingArr.length()) {
                 headings += headingArr.optJSONObject(i)?.optString("text").orEmpty()
             }
-            val links = mutableListOf<Pair<String, String>>()
+            val links = mutableListOf<Link>()
             val linkArr = obj.optJSONArray("links") ?: JSONArray()
             for (i in 0 until linkArr.length()) {
                 val item = linkArr.optJSONObject(i) ?: continue
-                links += item.optString("title") to item.optString("href")
+                links += Link(item.optString("title"), item.optString("href"), item.optInt("index", i))
             }
             val controls = mutableListOf<String>()
             val controlArr = obj.optJSONArray("controls") ?: JSONArray()
