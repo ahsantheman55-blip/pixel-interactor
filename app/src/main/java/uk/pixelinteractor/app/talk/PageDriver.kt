@@ -3,6 +3,7 @@ package uk.pixelinteractor.app.talk
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -13,7 +14,8 @@ import org.json.JSONObject
 class PageDriver(
     private val webView: WebView,
     private val onPage: (Snapshot) -> Unit,
-    private val onError: (String) -> Unit = {}
+    private val onError: (String) -> Unit = {},
+    private val onExternal: (String) -> Unit = {}
 ) {
     data class Link(val title: String, val url: String, val index: Int)
     data class Snapshot(
@@ -37,7 +39,18 @@ class PageDriver(
     fun prepare() {
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        webView.settings.setSupportMultipleWindows(false)
+        webView.settings.javaScriptCanOpenWindowsAutomatically = false
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                if (url.startsWith("http://") || url.startsWith("https://")) return false
+                if (url.isNotBlank()) onExternal(url)
+                return url.isNotBlank()
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 val loaded = url.orEmpty()
                 val now = System.currentTimeMillis()
@@ -111,7 +124,7 @@ class PageDriver(
                 }
             } catch (_: Exception) {
             }
-            done(consent, hits)
+            done(consent, hits.distinctBy { it.second })
         }
     }
 

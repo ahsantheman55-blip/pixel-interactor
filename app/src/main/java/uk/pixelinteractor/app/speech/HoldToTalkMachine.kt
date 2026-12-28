@@ -7,7 +7,7 @@ package uk.pixelinteractor.app.speech
 class HoldToTalkMachine(
     private val minHoldMs: Long = 280,
     private val maxRestarts: Int = 6,
-    val resultTimeoutMs: Long = 1000,
+    val resultTimeoutMs: Long = 2000,
     val silenceMs: Long = SILENCE_MS,
     val startWaitMs: Long = 8000,
     val maxTurnMs: Long = 45000

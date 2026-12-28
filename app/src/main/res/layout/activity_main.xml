@@ -36,6 +36,8 @@
         android:layout_marginTop="12dp"
         android:contentDescription="@string/status_ready"
         android:importantForAccessibility="yes"
+        android:ellipsize="end"
+        android:maxLines="2"
         android:text="@string/status_ready"
         android:textColor="#FFF4F1E8"
         android:textSize="20sp" />

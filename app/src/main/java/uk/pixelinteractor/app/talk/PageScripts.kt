@@ -5,47 +5,130 @@ object PageScripts {
   function vis(el){
     if(!el || el.hidden) return false;
     var s=window.getComputedStyle(el);
-    if(!s || s.display==='none' || s.visibility==='hidden' || s.opacity==='0') return false;
+    if(!s || s.display==='none' || s.visibility==='hidden') return false;
     var r=el.getBoundingClientRect();
     return r.width>0 && r.height>0;
   }
-  function words(s){
-    return (s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).filter(Boolean);
+  function labelNode(el){
+    if(!el) return null;
+    if(el.labels && el.labels.length) return el.labels[0];
+    if(el.id){
+      try{
+        var sel='label[for="'+(window.CSS&&CSS.escape?CSS.escape(el.id):String(el.id).replace(/"/g,''))+'"]';
+        var lab=document.querySelector(sel);
+        if(lab) return lab;
+      }catch(e){}
+    }
+    return el.closest('label');
   }
-  function labelOf(el){
+  function shown(el){
+    if(vis(el)) return true;
+    var t=(el.type||'').toLowerCase();
+    var role=(el.getAttribute('role')||'').toLowerCase();
+    if(t==='checkbox'||t==='radio'||role==='checkbox'||role==='switch'||role==='radio'){
+      var lab=labelNode(el);
+      return !!(lab && vis(lab));
+    }
+    return false;
+  }
+  function camel(s){ return (s||'').replace(/([a-z])([A-Z])/g,'$1 $2'); }
+  function norm(s){ return camel(s).toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim(); }
+  function words(s){
+    var stop={the:1,a:1,an:1,to:1,on:1,of:1};
+    return norm(s).split(/\s+/).filter(function(w){return w && !stop[w];});
+  }
+  function textOf(n){ return n ? String(n.innerText||n.textContent||'').trim() : ''; }
+  function primaryLabel(el){
+    if(!el) return '';
+    var lab=labelNode(el);
+    var labelled='';
+    var ids=el.getAttribute && el.getAttribute('aria-labelledby');
+    if(ids){ labelled=ids.split(/\s+/).map(function(id){return textOf(document.getElementById(id));}).filter(Boolean).join(' '); }
+    var img=el.querySelector && el.querySelector('img[alt]');
+    var buttonValue='';
+    var tag=(el.tagName||'').toLowerCase();
+    var type=(el.type||'').toLowerCase();
+    if(tag==='input' && (type==='submit'||type==='button'||type==='reset')) buttonValue=el.value||'';
+    var candidates=[
+      textOf(lab),
+      (el.getAttribute && el.getAttribute('aria-label'))||'',
+      labelled,
+      (el.innerText||'').trim(),
+      buttonValue,
+      el.title||'',
+      el.placeholder||'',
+      img ? (img.getAttribute('alt')||'') : '',
+      el.name||'',
+      el.id||''
+    ];
+    for(var i=0;i<candidates.length;i++){ if(candidates[i]) return String(candidates[i]).replace(/\s+/g,' ').trim().slice(0,80); }
+    return '';
+  }
+  function haystack(el){
     if(!el) return '';
     var bits=[];
-    if(el.labels){ for(var i=0;i<el.labels.length;i++) bits.push(el.labels[i].innerText||''); }
-    var labelled=el.getAttribute('aria-labelledby');
-    if(labelled){ labelled.split(/\s+/).forEach(function(id){ var n=document.getElementById(id); if(n) bits.push(n.innerText||''); }); }
-    bits.push(el.getAttribute('aria-label')||'');
-    if(el.id){ var lab=document.querySelector('label[for="'+el.id+'"]'); if(lab) bits.push(lab.innerText||''); }
-    var p=el.closest('label'); if(p) bits.push(p.innerText||'');
-    bits.push(el.title||'', el.placeholder||'', el.name||'', el.id||'', el.innerText||'');
-    return bits.join(' ').replace(/\s+/g,' ').trim();
+    if(el.labels){ for(var i=0;i<el.labels.length;i++) bits.push(textOf(el.labels[i])); }
+    var lab=labelNode(el); if(lab) bits.push(textOf(lab));
+    var ids=el.getAttribute && el.getAttribute('aria-labelledby');
+    if(ids){ ids.split(/\s+/).forEach(function(id){ bits.push(textOf(document.getElementById(id))); }); }
+    bits.push((el.getAttribute && el.getAttribute('aria-label'))||'');
+    bits.push(el.innerText||'', el.value||'', el.title||'', el.placeholder||'', el.name||'', el.id||'');
+    var img=el.querySelector && el.querySelector('img[alt]');
+    if(img) bits.push(img.getAttribute('alt')||'');
+    return norm(bits.join(' '));
   }
+  function labelOf(el){ return primaryLabel(el); }
   function score(el, q){
-    var label=labelOf(el).toLowerCase();
     var qw=words(q);
     if(!qw.length) return 0;
-    var lw=words(label);
-    var hit=qw.filter(function(w){return lw.indexOf(w)>=0 || label.indexOf(w)>=0;}).length;
-    var exact = label===q.toLowerCase() ? 50 : 0;
-    var starts = label.indexOf(q.toLowerCase())===0 ? 10 : 0;
-    return hit*10 + exact + starts + (vis(el)?5:0);
+    var hay=haystack(el);
+    var hit=qw.filter(function(w){return hay.indexOf(w)>=0;}).length;
+    if(hit===0) return 0;
+    if(hit*2 < qw.length) return 0;
+    var primary=norm(primaryLabel(el));
+    var qn=norm(q);
+    var exact=primary===qn ? 50 : 0;
+    var starts=primary.indexOf(qn)===0 ? 10 : 0;
+    return hit*10 + exact + starts + (shown(el)?5:0);
   }
-  function best(nodes, q){
-    var ranked=nodes.filter(vis).map(function(el){return {el:el, score:score(el,q), label:labelOf(el)};})
-      .filter(function(x){return x.score>0;})
-      .sort(function(a,b){return b.score-a.score;});
+  function dedupe(ranked){
+    var out=[];
+    ranked.forEach(function(x){
+      var href=x.el.href||'';
+      var dup=out.some(function(y){
+        if(href && y.el.href && href===y.el.href) return true;
+        var a=norm(x.label), b=norm(y.label);
+        return a && b && (a.indexOf(b)>=0 || b.indexOf(a)>=0);
+      });
+      if(!dup) out.push(x);
+    });
+    return out;
+  }
+  function best(nodes, q, allowHidden){
+    var ranked=nodes.filter(allowHidden?shown:vis).map(function(el){
+      return {el:el, score:score(el,q), label:primaryLabel(el)};
+    }).filter(function(x){return x.score>0;})
+      .sort(function(a,b){
+        if(b.score!==a.score) return b.score-a.score;
+        return (a.label||'').length-(b.label||'').length;
+      });
+    ranked=dedupe(ranked);
     if(!ranked.length) return {ok:false, reason:'not found'};
-    if(ranked.length>1 && ranked[0].score===ranked[1].score && ranked[0].label.toLowerCase()!==q.toLowerCase()){
-      return {ok:false, reason:'ambiguous', choices:ranked.slice(0,5).map(function(x){return x.label;}), indexes:ranked.slice(0,5).map(function(x){return nodes.indexOf(x.el);})};
+    if(ranked.length>1 && ranked[0].score===ranked[1].score && (ranked[0].label||'').length===(ranked[1].label||'').length){
+      window.__watsonChoices=ranked.slice(0,5).map(function(x){return x.el;});
+      return {ok:false, reason:'ambiguous', choices:ranked.slice(0,5).map(function(x){return x.label;})};
     }
     return {ok:true, el:ranked[0].el, label:ranked[0].label};
   }
   function setValue(el, value){
-    if(el.isContentEditable){ el.focus(); el.textContent=value; el.dispatchEvent(new Event('input',{bubbles:true})); return; }
+    if(el.isContentEditable || (el.getAttribute && el.getAttribute('role')==='textbox')){
+      el.focus();
+      if(el.isContentEditable) el.textContent=value; else el.value=value;
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+      window.__watsonLast=el;
+      return;
+    }
     var proto = el.tagName==='TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     var desc = Object.getOwnPropertyDescriptor(proto, 'value');
     if(desc && desc.set) desc.set.call(el, value); else el.value=value;
@@ -53,42 +136,149 @@ object PageScripts {
     el.dispatchEvent(new Event('change',{bubbles:true}));
     window.__watsonLast = el;
   }
+  function boxes(){
+    return [].slice.call(document.querySelectorAll('input,textarea,[contenteditable=true],[role=textbox]')).filter(function(el){
+      var t=(el.type||'text').toLowerCase();
+      return vis(el) && t!=='hidden' && t!=='submit' && t!=='button' && t!=='checkbox' && t!=='radio' && t!=='range' && t!=='file';
+    });
+  }
+  function tickBoxes(){
+    return [].slice.call(document.querySelectorAll('input[type=checkbox],input[type=radio],[role=checkbox],[role=switch],[role=radio]'));
+  }
+  function sliderNodes(){
+    return [].slice.call(document.querySelectorAll('input[type=range],[role=slider]'));
+  }
+  function chooseMain(){
+    var bodyText=(document.body && document.body.innerText)||'';
+    var main=document.querySelector('main,[role=main]');
+    if(!main){
+      var arts=[].slice.call(document.querySelectorAll('article'));
+      var best=null, bestLen=0;
+      arts.forEach(function(a){
+        var len=(a.innerText||'').length;
+        if(len>bestLen){ best=a; bestLen=len; }
+      });
+      if(best && bestLen >= bodyText.length*0.4) main=best;
+    }
+    if(!main) main=document.body;
+    var text=(main && main.innerText ? main.innerText : '').replace(/\s+\n/g,'\n').trim();
+    if(text.length<200 && bodyText.length>text.length+80) {
+      main=document.body;
+      text=bodyText.replace(/\s+\n/g,'\n').trim();
+    }
+    return {main:main, text:text, bodyText:bodyText};
+  }
+  function inChrome(el){
+    return !!(el.closest && el.closest('nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo]'));
+  }
+  function applyPending(el){
+    var pending=window.__watsonPending||{action:'click'};
+    if(pending.action==='click'){ el.click(); return {ok:true, label:primaryLabel(el)}; }
+    if(pending.action==='type'){ el.focus(); setValue(el, pending.value||''); return {ok:true, value:el.value||el.textContent||'', label:primaryLabel(el)}; }
+    if(pending.action==='tick'){
+      var want=!!pending.on;
+      var checked=el.checked===true || el.getAttribute('aria-checked')==='true';
+      if(checked!==want) el.click();
+      window.__watsonLast=el;
+      var now=el.checked===true || el.getAttribute('aria-checked')==='true';
+      return {ok:true, value:now?'ticked':'unticked', label:primaryLabel(el)};
+    }
+    if(pending.action==='select'){
+      var match=[].slice.call(el.options||[]).filter(function(o){
+        var text=norm((o.text||'')+' '+(o.value||''));
+        var q=norm(pending.value||'');
+        return text===q || text.indexOf(q)>=0;
+      })[0];
+      if(!match) return {ok:false, reason:'option not found'};
+      el.value=match.value;
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+      window.__watsonLast=el;
+      return {ok:true, value:match.text||match.value, label:primaryLabel(el)};
+    }
+    if(pending.action==='slider'){
+      return setSlider(el, pending.percent, pending.delta||0);
+    }
+    el.click();
+    return {ok:true, label:primaryLabel(el)};
+  }
+  function setSlider(el, percent, delta){
+    if(el.getAttribute('role')==='slider' && el.tagName!=='INPUT'){
+      var key=delta<0 ? 'ArrowLeft' : 'ArrowRight';
+      var steps=percent!=null ? 5 : 1;
+      for(var i=0;i<steps;i++) el.dispatchEvent(new KeyboardEvent('keydown',{key:key,bubbles:true}));
+      return {ok:true, value:el.getAttribute('aria-valuenow')||'', label:primaryLabel(el)};
+    }
+    var min=parseFloat(el.min||el.getAttribute('aria-valuemin')||0);
+    var max=parseFloat(el.max||el.getAttribute('aria-valuemax')||100);
+    var cur=parseFloat(el.value||el.getAttribute('aria-valuenow')||min);
+    var next=cur;
+    if(percent!=null) next=min+(max-min)*(percent/100);
+    else next=cur+(delta)*((max-min)/10);
+    if(next<min) next=min; if(next>max) next=max;
+    var proto=HTMLInputElement.prototype;
+    var desc=Object.getOwnPropertyDescriptor(proto,'value');
+    if(desc && desc.set) desc.set.call(el, String(next)); else el.value=next;
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+    el.dispatchEvent(new Event('change',{bubbles:true}));
+    window.__watsonLast=el;
+    return {ok:true, value:String(el.value), label:primaryLabel(el)};
+  }
 """
 
     const val SNAPSHOT = """
 (function(){
+  try {
 $MATCHER
-  var main=document.querySelector('article,main,[role=main]')||document.body;
-  var text=(main && main.innerText ? main.innerText : '').replace(/\s+\n/g,'\n').trim();
-  var headings=[].slice.call(document.querySelectorAll('h1,h2,h3')).filter(vis).map(function(h,i){
-    return {n:i+1, text:(h.innerText||'').trim()};
-  }).filter(function(h){return h.text;});
+  var chosen=chooseMain();
+  var headingsEls=[].slice.call(document.querySelectorAll('h1,h2,h3')).filter(vis).filter(function(h){return (h.innerText||'').trim();});
+  window.__watsonHeads=headingsEls;
+  var headings=headingsEls.map(function(h,i){ return {n:i+1, text:(h.innerText||'').trim()}; });
   var seen={};
   function collect(root){
-    return [].slice.call(root.querySelectorAll('a[href],button,[role=button],[role=tab],[role=menuitem],input[type=submit],input[type=button]')).filter(vis);
+    return [].slice.call((root||document.body).querySelectorAll('a[href],button,[role=button],[role=tab],[role=menuitem],input[type=submit],input[type=button]')).filter(vis);
   }
-  var nodes=collect(main);
-  if(nodes.length<3) nodes=nodes.concat(collect(document.body));
+  var nodes=collect(chosen.main).concat(collect(document.body));
   var links=[];
-  nodes.forEach(function(el, idx){
-    var href=el.href||'';
-    var key=href || ('btn:'+labelOf(el));
-    if(seen[key]) return;
-    seen[key]=true;
-    var title=labelOf(el).slice(0,80);
-    if(title.length>1) links.push({title:title, href:href, index:idx, tag:el.tagName.toLowerCase()});
+  var seenEl=[];
+  nodes.forEach(function(el){
+    if(seenEl.indexOf(el)>=0) return;
+    seenEl.push(el);
+    var href=el.getAttribute('href')||el.href||'';
+    var tag=(el.tagName||'').toLowerCase();
+    var role=(el.getAttribute('role')||'').toLowerCase();
+    var isButton=tag==='button'||tag==='input'||role==='button'||role==='tab'||role==='menuitem';
+    if(!isButton){
+      if(!href || href==='#' || href.indexOf('javascript:')===0) return;
+      if(href.charAt(0)==='#') return;
+    }
+    var abs=el.href||href;
+    var key=(!isButton && abs) ? abs : ('btn:'+primaryLabel(el)+':'+links.length);
+    if(!isButton && seen[abs]) return;
+    if(!isButton && abs) seen[abs]=true;
+    var title=primaryLabel(el);
+    if(title.length>1) links.push({el:el, title:title.slice(0,80), href:isButton?'':abs, button:isButton, chrome:inChrome(el)});
   });
-  var controls=[].slice.call(document.querySelectorAll('input,select,textarea,button,[role=slider],[contenteditable=true]')).filter(vis).map(function(el,i){
+  links.sort(function(a,b){
+    if(a.chrome!==b.chrome) return a.chrome?1:-1;
+    if(a.button!==b.button) return a.button?1:-1;
+    return 0;
+  });
+  window.__watsonLinks=links.map(function(x){return x.el;});
+  var packed=links.map(function(x,i){ return {title:x.title, href:x.href, index:i, tag:(x.el.tagName||'').toLowerCase()}; });
+  var controls=[].slice.call(document.querySelectorAll('input,select,textarea,button,[role=slider],[role=textbox],[role=checkbox],[role=switch],[contenteditable=true]')).filter(shown).map(function(el,i){
     var type=(el.type||el.getAttribute('role')||el.tagName).toLowerCase();
-    var value=el.type==='checkbox'||el.type==='radio' ? (el.checked?'ticked':'unticked') : (el.value||el.textContent||'');
-    return {n:i+1, label:labelOf(el).slice(0,80), type:type, value:String(value).slice(0,80)};
+    var value=(el.type==='checkbox'||el.type=='radio'||el.getAttribute('role')==='checkbox'||el.getAttribute('role')==='switch') ? ((el.checked||el.getAttribute('aria-checked')==='true')?'ticked':'unticked') : (el.value||el.textContent||'');
+    return {n:i+1, label:primaryLabel(el).slice(0,80), type:type, value:String(value).slice(0,80)};
   });
-  return JSON.stringify({title:document.title||'', url:location.href||'', text:text.slice(0,20000), headings:headings, links:links.slice(0,60), controls:controls.slice(0,40)});
+  return JSON.stringify({title:document.title||'', url:location.href||'', text:chosen.text.slice(0,20000), headings:headings, links:packed.slice(0,60), controls:controls.slice(0,40)});
+  } catch(e) { return JSON.stringify({ok:false, reason:String(e)}); }
 })()
 """
 
     const val SERP = """
 (function(){
+  try {
   function decode(href){
     try{
       var u=new URL(href, location.href);
@@ -103,200 +293,204 @@ $MATCHER
     }catch(e){}
     return href;
   }
-  var consent=[].slice.call(document.querySelectorAll('button,input[type=submit]')).filter(function(el){
-    var t=(el.innerText||el.value||'').toLowerCase();
-    return t.indexOf('accept all')>=0 || t==='accept' || t.indexOf('i agree')>=0 || t.indexOf('agree')>=0;
-  })[0];
-  if(consent){ consent.click(); return JSON.stringify({consent:true, hits:[]}); }
+  function consentPage(){
+    var href=(location.href||'').toLowerCase();
+    var text=((document.body && document.body.innerText)||'').toLowerCase();
+    return href.indexOf('consent')>=0 || text.indexOf('before you continue')>=0 || text.indexOf('accept all')>=0;
+  }
   var hits=[];
-  var nodes=document.querySelectorAll('a[href]');
-  for(var i=0;i<nodes.length && hits.length<8;i++){
-    var a=nodes[i];
-    var href=decode(a.href||'');
-    var title=(a.innerText||'').trim();
-    if(title.length<4) continue;
-    if(!/^https?:/.test(href)) continue;
-    if(/google\.|bing\.|duckduckgo\.|webcache|accounts\.google|consent\./.test(href)) continue;
+  var seen={};
+  function add(title, href){
+    href=decode(href||'');
+    title=(title||'').trim();
+    if(title.length<4 || !/^https?:/.test(href)) return;
+    if(/google\.|bing\.|duckduckgo\.|webcache|accounts\.google|consent\./.test(href)) return;
+    if(seen[href]) return;
+    seen[href]=true;
     hits.push({title:title.slice(0,120), url:href});
   }
-  return JSON.stringify({consent:false, hits:hits});
+  [].slice.call(document.querySelectorAll('a h3')).forEach(function(h){
+    var a=h.closest('a');
+    if(a) add(h.innerText||a.innerText, a.href);
+  });
+  [].slice.call(document.querySelectorAll('li.b_algo')).forEach(function(li){
+    var a=li.querySelector('h2 a, a.tilk, h2');
+    var link=li.querySelector('h2 a') || li.querySelector('a.tilk') || li.querySelector('a[href]');
+    var title=(li.querySelector('h2, [role=heading]')||{}).innerText || (link && link.innerText) || '';
+    if(link) add(title, link.href);
+  });
+  [].slice.call(document.querySelectorAll('a.result__a')).forEach(function(a){ add(a.innerText, a.href); });
+  if(!hits.length){
+    [].slice.call(document.querySelectorAll('a[href]')).forEach(function(a){ add(a.innerText, a.href); });
+  }
+  var allowConsent = consentPage() || hits.length===0;
+  var clicks = window.__watsonConsentClicks||0;
+  if(allowConsent && clicks<2){
+    var consent=[].slice.call(document.querySelectorAll('button,input[type=submit]')).filter(function(el){
+      var t=((el.innerText||el.value||'')+'').toLowerCase().trim();
+      return t==='accept all' || t==='i agree' || t==='accept' || t==='accept all cookies' || t.indexOf('accept all')===0;
+    })[0];
+    if(consent){
+      window.__watsonConsentClicks=clicks+1;
+      consent.click();
+      return JSON.stringify({consent:true, hits:[]});
+    }
+  }
+  return JSON.stringify({consent:false, hits:hits.slice(0,8)});
+  } catch(e) { return JSON.stringify({ok:false, consent:false, hits:[], reason:String(e)}); }
 })()
 """
 
-    fun click(query: String): String = """
-(function(){
-$MATCHER
+    fun click(query: String): String = wrap("""
   var q=${js(query)};
   var nodes=[].slice.call(document.querySelectorAll('a,button,[role=button],[role=tab],[role=menuitem],input[type=checkbox],input[type=radio],input[type=submit],input[type=button]'));
-  var hit=best(nodes, q);
+  window.__watsonPending={action:'click'};
+  var hit=best(nodes, q, true);
   if(!hit.ok) return JSON.stringify(hit);
   hit.el.click();
   return JSON.stringify({ok:true, label:hit.label});
-})()
-"""
+""")
 
-    fun clickIndex(index: Int): String = """
-(function(){
-$MATCHER
-  var main=document.querySelector('article,main,[role=main]')||document.body;
-  var nodes=[].slice.call(main.querySelectorAll('a[href],button,[role=button],[role=tab],[role=menuitem],input[type=submit],input[type=button]')).filter(vis);
-  if(nodes.length<3) nodes=nodes.concat([].slice.call(document.body.querySelectorAll('a[href],button,[role=button],[role=tab],[role=menuitem],input[type=submit],input[type=button]')).filter(vis));
+    fun clickIndex(index: Int): String = wrap("""
+  var nodes=window.__watsonLinks||[];
   var el=nodes[$index];
   if(!el) return JSON.stringify({ok:false, reason:'not found'});
   el.click();
-  return JSON.stringify({ok:true, label:labelOf(el)});
-})()
-"""
+  return JSON.stringify({ok:true, label:primaryLabel(el)});
+""")
 
-    fun typeInto(text: String, field: String): String = """
-(function(){
-$MATCHER
+    fun pickChoice(index: Int): String = wrap("""
+  var nodes=window.__watsonChoices||[];
+  var el=nodes[$index];
+  if(!el) return JSON.stringify({ok:false, reason:'not found'});
+  return JSON.stringify(applyPending(el));
+""")
+
+    fun typeInto(text: String, field: String): String = wrap("""
   var value=${js(text)};
   var q=${js(field)};
-  var boxes=[].slice.call(document.querySelectorAll('input,textarea,[contenteditable=true]')).filter(function(el){
-    var t=(el.type||'text').toLowerCase();
-    return vis(el) && t!=='hidden' && t!=='submit' && t!=='button' && t!=='checkbox' && t!=='radio' && t!=='range';
-  });
+  var list=boxes();
   var el=null;
+  window.__watsonPending={action:'type', value:value};
   if(q){
-    var hit=best(boxes, q);
+    var hit=best(list, q, false);
     if(!hit.ok) return JSON.stringify(hit);
     el=hit.el;
-  } else if(document.activeElement && boxes.indexOf(document.activeElement)>=0) {
+  } else if(document.activeElement && list.indexOf(document.activeElement)>=0) {
     el=document.activeElement;
-  } else if(boxes.length===1) {
-    el=boxes[0];
-  } else if(boxes.length>1) {
-    return JSON.stringify({ok:false, reason:'choose', choices:boxes.map(function(b,i){return (i+1)+'. '+labelOf(b);})});
+  } else if(list.length===1) {
+    el=list[0];
+  } else if(list.length>1) {
+    window.__watsonChoices=list;
+    return JSON.stringify({ok:false, reason:'choose', choices:list.map(function(b,i){return (i+1)+'. '+primaryLabel(b);})});
   }
   if(!el) return JSON.stringify({ok:false, reason:'not found'});
   el.focus();
   setValue(el, value);
-  return JSON.stringify({ok:true, value:el.value||el.textContent||'', label:labelOf(el)});
-})()
-"""
+  return JSON.stringify({ok:true, value:el.value||el.textContent||'', label:primaryLabel(el)});
+""")
 
-    fun typeIndex(text: String, index: Int): String = """
-(function(){
-$MATCHER
-  var boxes=[].slice.call(document.querySelectorAll('input,textarea,[contenteditable=true]')).filter(function(el){
-    var t=(el.type||'text').toLowerCase();
-    return vis(el) && t!=='hidden' && t!=='submit' && t!=='button' && t!=='checkbox' && t!=='radio';
-  });
-  var el=boxes[$index];
+    fun typeIndex(text: String, index: Int): String = wrap("""
+  var list=window.__watsonChoices && window.__watsonPending && window.__watsonPending.action==='type' ? window.__watsonChoices : boxes();
+  var el=list[$index];
   if(!el) return JSON.stringify({ok:false, reason:'not found'});
   el.focus();
   setValue(el, ${js(text)});
-  return JSON.stringify({ok:true, value:el.value||el.textContent||'', label:labelOf(el)});
-})()
-"""
+  return JSON.stringify({ok:true, value:el.value||el.textContent||'', label:primaryLabel(el)});
+""")
 
-    fun setChecked(query: String, on: Boolean): String = """
-(function(){
-$MATCHER
-  var nodes=[].slice.call(document.querySelectorAll('input[type=checkbox],input[type=radio]'));
-  var hit=best(nodes, ${js(query)});
+    fun setChecked(query: String, on: Boolean): String = wrap("""
+  window.__watsonPending={action:'tick', on:${if (on) "true" else "false"}};
+  var hit=best(tickBoxes(), ${js(query)}, true);
   if(!hit.ok) return JSON.stringify(hit);
-  hit.el.checked=${if (on) "true" else "false"};
-  hit.el.dispatchEvent(new Event('input',{bubbles:true}));
-  hit.el.dispatchEvent(new Event('change',{bubbles:true}));
-  window.__watsonLast=hit.el;
-  return JSON.stringify({ok:true, value:hit.el.checked?'ticked':'unticked'});
-})()
-"""
+  return JSON.stringify(applyPending(hit.el));
+""")
 
-    fun selectOption(option: String, field: String): String = """
-(function(){
-$MATCHER
+    fun selectOption(option: String, field: String): String = wrap("""
   var selects=[].slice.call(document.querySelectorAll('select')).filter(vis);
-  var sel=selects[0];
+  window.__watsonPending={action:'select', value:${js(option)}};
+  var sel=null;
   if(${js(field)}){
-    var hit=best(selects, ${js(field)});
+    var hit=best(selects, ${js(field)}, false);
     if(!hit.ok) return JSON.stringify(hit);
     sel=hit.el;
+  } else {
+    var found=[];
+    selects.forEach(function(s){
+      var match=[].slice.call(s.options).some(function(o){
+        var text=norm((o.text||'')+' '+(o.value||''));
+        var q=norm(${js(option)});
+        return text===q || text.indexOf(q)>=0;
+      });
+      if(match) found.push(s);
+    });
+    if(found.length>1){
+      window.__watsonChoices=found;
+      return JSON.stringify({ok:false, reason:'ambiguous', choices:found.map(primaryLabel)});
+    }
+    sel=found[0]||null;
   }
   if(!sel) return JSON.stringify({ok:false, reason:'not found'});
-  var match=[].slice.call(sel.options).filter(function(o){
-    var text=((o.text||'')+' '+(o.value||'')).toLowerCase();
-    var q=${js(option)}.toLowerCase();
-    return text===q || text.indexOf(q)>=0;
-  })[0];
-  if(!match) return JSON.stringify({ok:false, reason:'option not found'});
-  sel.value=match.value;
-  sel.dispatchEvent(new Event('input',{bubbles:true}));
-  sel.dispatchEvent(new Event('change',{bubbles:true}));
-  window.__watsonLast=sel;
-  return JSON.stringify({ok:true, value:match.text||match.value});
-})()
-"""
+  return JSON.stringify(applyPending(sel));
+""")
 
-    fun pageSearch(query: String): String = """
-(function(){
-$MATCHER
-  var box=document.querySelector('input[type=search],input[name=q],input[name=query],input[name=s]');
-  if(!box || !vis(box)) return JSON.stringify({ok:false, reason:'no search box'});
+    fun pageSearch(query: String): String = wrap("""
+  var box=[].slice.call(document.querySelectorAll('input,textarea')).filter(vis).filter(function(el){
+    var role=(el.getAttribute('role')||'').toLowerCase();
+    var blob=((el.name||'')+' '+(el.id||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.placeholder||'')+' '+(el.type||'')).toLowerCase();
+    return role==='searchbox' || el.type==='search' || blob.indexOf('search')>=0 || el.name==='q' || el.name==='query' || el.name==='s';
+  })[0];
+  if(!box) return JSON.stringify({ok:false, reason:'no search box'});
   box.focus();
   setValue(box, ${js(query)});
   var form=box.form;
   if(form){ form.requestSubmit ? form.requestSubmit() : form.submit(); }
   else box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
   return JSON.stringify({ok:true, value:box.value});
-})()
-"""
+""")
 
     const val SUBMIT = """
 (function(){
-  var last=window.__watsonLast;
-  var form=(last && last.form) || document.querySelector('form');
-  if(!form) return JSON.stringify({ok:false, reason:'no form'});
-  form.requestSubmit ? form.requestSubmit() : form.submit();
-  return JSON.stringify({ok:true});
+  try {
+    var last=window.__watsonLast;
+    var form=(last && last.form) || document.querySelector('form');
+    if(!form) return JSON.stringify({ok:false, reason:'no form'});
+    form.requestSubmit ? form.requestSubmit() : form.submit();
+    return JSON.stringify({ok:true});
+  } catch(e) { return JSON.stringify({ok:false, reason:String(e)}); }
 })()
 """
 
-    fun slider(query: String, percent: Int?, delta: Int): String = """
-(function(){
-$MATCHER
-  var nodes=[].slice.call(document.querySelectorAll('input[type=range],[role=slider]'));
-  var el=nodes.filter(vis)[0];
+    fun slider(query: String, percent: Int?, delta: Int): String = wrap("""
+  window.__watsonPending={action:'slider', percent:${percent ?: "null"}, delta:$delta};
+  var nodes=sliderNodes();
+  var el=null;
   if(${js(query)}){
-    var hit=best(nodes, ${js(query)});
+    var hit=best(nodes, ${js(query)}, false);
     if(!hit.ok) return JSON.stringify(hit);
     el=hit.el;
-  }
+  } else el=nodes.filter(vis)[0];
   if(!el) return JSON.stringify({ok:false, reason:'not found'});
-  if(el.getAttribute('role')==='slider' && el.tagName!=='INPUT'){
-    var key=${if ((delta) < 0) "'ArrowLeft'" else "'ArrowRight'"};
-    var steps=${if (percent != null) "5" else "1"};
-    for(var i=0;i<steps;i++) el.dispatchEvent(new KeyboardEvent('keydown',{key:key,bubbles:true}));
-    return JSON.stringify({ok:true, value:el.getAttribute('aria-valuenow')||''});
-  }
-  var min=parseFloat(el.min||0), max=parseFloat(el.max||100), cur=parseFloat(el.value||min);
-  var next=cur;
-  ${if (percent != null) "next=min+(max-min)*($percent/100);" else "next=cur+($delta)*((max-min)/10);"}
-  if(next<min) next=min; if(next>max) next=max;
-  el.value=next;
-  el.dispatchEvent(new Event('input',{bubbles:true}));
-  el.dispatchEvent(new Event('change',{bubbles:true}));
-  return JSON.stringify({ok:true, value:String(el.value)});
-})()
-"""
+  return JSON.stringify(setSlider(el, ${percent ?: "null"}, $delta));
+""")
 
     fun media(action: String): String = """
 (function(){
-  var m=document.querySelector('video,audio');
-  if(!m) return JSON.stringify({ok:false, reason:'no media'});
-  if(${js(action)}==='play') m.play();
-  if(${js(action)}==='pause') m.pause();
-  if(${js(action)}==='up') m.volume=Math.min(1,(m.volume||0)+0.1);
-  if(${js(action)}==='down') m.volume=Math.max(0,(m.volume||0)-0.1);
-  return JSON.stringify({ok:true, volume:m.volume, paused:m.paused});
+  try {
+    var m=document.querySelector('video,audio');
+    if(!m) return JSON.stringify({ok:false, reason:'no media'});
+    if(${js(action)}==='play') m.play();
+    if(${js(action)}==='pause') m.pause();
+    if(${js(action)}==='up') m.volume=Math.min(1,(m.volume||0)+0.1);
+    if(${js(action)}==='down') m.volume=Math.max(0,(m.volume||0)-0.1);
+    if(${js(action)}.indexOf('set:')===0) m.volume=Math.max(0, Math.min(1, parseFloat(${js(action)}.substring(4))/100));
+    return JSON.stringify({ok:true, volume:m.volume, paused:m.paused});
+  } catch(e) { return JSON.stringify({ok:false, reason:String(e)}); }
 })()
 """
 
-    fun jumpHeading(index: Int): String = """
-(function(){
-  var hs=[].slice.call(document.querySelectorAll('h1,h2,h3'));
+    fun jumpHeading(index: Int): String = wrap("""
+  var hs=window.__watsonHeads||[].slice.call(document.querySelectorAll('h1,h2,h3')).filter(vis).filter(function(h){return (h.innerText||'').trim();});
   var h=hs[${index - 1}];
   if(!h) return JSON.stringify({ok:false});
   h.scrollIntoView();
@@ -307,10 +501,18 @@ $MATCHER
     n=n.nextElementSibling;
   }
   return JSON.stringify({ok:true, text:(h.innerText||'').trim(), after:bits.join(' ').slice(0,700)});
-})()
-"""
+""")
 
     fun js(value: String): String {
         return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ") + "\""
     }
+
+    private fun wrap(body: String): String = """
+(function(){
+  try {
+$MATCHER
+$body
+  } catch(e) { return JSON.stringify({ok:false, reason:String(e)}); }
+})()
+"""
 }

@@ -178,6 +178,12 @@ class HoldToTalkSession(
     }
 
     override fun onError(error: Int) {
+        val waiting = machine.phase == HoldToTalkMachine.Phase.WAITING_FINAL ||
+            machine.phase == HoldToTalkMachine.Phase.TOGGLE_WAITING
+        if (waiting && error == SpeechRecognizer.ERROR_CLIENT) {
+            dispatch(machine.onSegmentEnded(now(), error = null, silence = true))
+            return
+        }
         if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
             retryOrDeliver(error)
             return

@@ -10,25 +10,43 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 object ResearchSearch {
     data class Hit(val title: String, val url: String, val snippet: String, val source: String)
 
     fun search(query: String, filters: CurationEngine.Filters, rules: RuleBook, webOnly: Boolean = false): Pair<List<Hit>, String> {
-        val web = WebSearch.search(query).map { Hit(it.title, decodeUrl(it.url), it.snippet, "web") }
-        if (webOnly) {
-            return curate(web, filters, rules, interleaveSources = false)
+        val engineQuery = engineQuery(query, filters)
+        val pool = Executors.newFixedThreadPool(3)
+        return try {
+            val webF = pool.submit<List<Hit>> {
+                WebSearch.search(engineQuery).map { Hit(it.title, decodeUrl(it.url), it.snippet, "web") }
+            }
+            val wikiF = if (webOnly) null else pool.submit<List<Hit>> {
+                WikipediaReader.searchCandidates(engineQuery).map { Hit(it.title, it.url, it.snippet, "Wikipedia") }
+            }
+            val crossF = if (webOnly) null else pool.submit<List<Hit>> { crossref(engineQuery) }
+            val web = await(webF)
+            if (webOnly) return curate(web, filters, rules, interleaveSources = false)
+            val wiki = wikiF?.let { await(it) }.orEmpty()
+            val cross = crossF?.let { await(it) }.orEmpty()
+            curate(web + wiki + cross, filters, rules, interleaveSources = true)
+        } finally {
+            pool.shutdownNow()
         }
-        val wiki = WikipediaReader.searchCandidates(query).map { Hit(it.title, it.url, it.snippet, "Wikipedia") }
-        val cross = crossref(query)
-        return curate(web + wiki + cross, filters, rules, interleaveSources = true)
+    }
+
+    fun engineQuery(query: String, filters: CurationEngine.Filters): String {
+        val extra = filters.mustInclude.filter { term -> !query.contains(term, ignoreCase = true) }
+        return (listOf(query) + extra).joinToString(" ").trim()
     }
 
     fun googleUrl(query: String): String =
         "https://www.google.com/search?q=${enc(query)}&hl=en-GB"
 
     fun bingUrl(query: String): String =
-        "https://www.bing.com/search?q=${enc(query)}"
+        "https://www.bing.com/search?q=${enc(query)}&setlang=en-GB&cc=GB"
 
     fun duckUrl(query: String): String =
         "https://html.duckduckgo.com/html/?q=${enc(query)}"
@@ -54,6 +72,19 @@ object ResearchSearch {
             href
         } catch (_: Exception) {
             href
+        }
+    }
+
+    fun curateHits(hits: List<Hit>, filters: CurationEngine.Filters, rules: RuleBook, webOnly: Boolean): Pair<List<Hit>, String> {
+        return curate(hits, filters, rules, interleaveSources = !webOnly)
+    }
+
+    private fun await(future: java.util.concurrent.Future<List<Hit>>): List<Hit> {
+        return try {
+            future.get(15, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            future.cancel(true)
+            emptyList()
         }
     }
 

@@ -127,11 +127,7 @@ class MainActivity : AppCompatActivity() {
                 setStatus(ready)
                 WatsonSession.tts.speak(ready)
             }
-            WatsonAccessibilityService.instance?.onEditableFocused = { _, password ->
-                if (!password && WatsonSession.navigator.awake) {
-                    runOnUiThread { WatsonSession.navigator.startEditTakeover() }
-                }
-            }
+            WatsonAccessibilityService.instance?.onEditableFocused = null
         }
     }
 
@@ -249,7 +245,8 @@ class MainActivity : AppCompatActivity() {
         val driver = uk.pixelinteractor.app.talk.PageDriver(
             web,
             onPage = { snap -> runOnUiThread { controller.onPage(snap) } },
-            onError = { message -> runOnUiThread { controller.onLoadError(message) } }
+            onError = { message -> runOnUiThread { controller.onLoadError(message) } },
+            onExternal = { url -> runOnUiThread { controller.onExternal(url) } }
         )
         driver.prepare()
         pageDriver = driver
