@@ -5,6 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.pixelinteractor.app.music.MusicRecommender
 import uk.pixelinteractor.app.nav.CommandParser
+import uk.pixelinteractor.app.nav.HeardEntry
 import uk.pixelinteractor.app.nav.HeardRoute
 import uk.pixelinteractor.app.nav.ParsedCommand
 import uk.pixelinteractor.app.profile.FieldMatcher
@@ -796,6 +797,8 @@ class CommandParserTest {
         assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("permission").contains("denied"))
         assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("no-recognizer").contains("recognizer"))
         assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("cancelled").contains("cancelled"))
+        assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("permission").contains("hold to talk", ignoreCase = true))
+        assertTrue(!uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("permission").contains("Tap Listen"))
 
         val both = uk.pixelinteractor.app.research.CurationEngine.parse(
             "Bach cello suites must include Pablo Casals must not include shorts"
@@ -974,5 +977,166 @@ class CommandParserTest {
             appRoute("number 2").action
         )
         assertTrue(!HeardRoute.unhandledSpoken("number 2", listActive = false).contains("a number"))
+    }
+
+    @Test
+    fun watson089HoldToTalkAndCatchingFixes() {
+        fun realRoute(
+            raw: String,
+            state: HeardRoute.State = HeardRoute.State()
+        ): HeardRoute.Decision {
+            HeardEntry.clean(raw)
+            return HeardEntry.route(raw, state)
+        }
+
+        assertEquals(HeardRoute.Action.EXPLORE, realRoute("research saladin").action)
+        assertTrue(realRoute("research saladin").topic.contains("saladin", ignoreCase = true))
+        assertEquals(HeardRoute.Action.EXPLORE, realRoute("research on saladin").action)
+        assertTrue(realRoute("research on saladin").topic.contains("saladin", ignoreCase = true))
+        assertEquals(HeardRoute.Action.EXPLORE, realRoute("study earliest pottery").action)
+        assertTrue(realRoute("study earliest pottery").topic.contains("pottery", ignoreCase = true))
+        assertEquals(HeardRoute.Action.EXPLORE, realRoute("do some research on deep military strategy").action)
+        assertTrue(realRoute("do some research on deep military strategy").topic.contains("deep military strategy", ignoreCase = true))
+        val filtered = realRoute("research Bach cello suites must include Pablo Casals must not include shorts")
+        assertEquals(HeardRoute.Action.EXPLORE, filtered.action)
+        assertEquals(listOf("Pablo Casals"), filtered.filters.mustInclude)
+        assertEquals(listOf("shorts"), filtered.filters.mustExclude)
+
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("2", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("two", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("number 2", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("open 2", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("read 2", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("play two", 5, 0))
+        assertEquals(0, uk.pixelinteractor.app.research.ResultPick.index("the first one", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("second", 5, 0))
+        assertEquals(2, uk.pixelinteractor.app.research.ResultPick.index("third one", 5, 0))
+        assertEquals(null, uk.pixelinteractor.app.research.ResultPick.index("World War 2", 5, 0))
+        assertEquals(
+            HeardRoute.Action.EXPLORE,
+            realRoute("World War 2", HeardRoute.State(listActive = true, listSize = 5)).action
+        )
+        assertEquals(
+            HeardRoute.Action.RESULT_PICK,
+            realRoute("number 2", HeardRoute.State(listActive = true, listSize = 5)).action
+        )
+
+        assertEquals(HeardRoute.Action.YOUTUBE_ASK, realRoute("YouTube").action)
+        val youtubeFollow = realRoute(
+            "Bach cello suites",
+            HeardRoute.State(awaitingTopic = true, awaitingYoutube = true)
+        )
+        assertEquals(HeardRoute.Action.YOUTUBE_SEARCH, youtubeFollow.action)
+        assertTrue(youtubeFollow.topic.contains("Bach cello suites", ignoreCase = true))
+
+        val many = (1..8).map {
+            uk.pixelinteractor.app.research.WikipediaReader.Candidate("Title $it", "Snippet long enough for a Wikipedia result number $it.", "https://en.wikipedia.org/wiki/T$it")
+        }
+        val spoken = uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(many)
+        assertTrue(spoken.contains("1. Title 1"))
+        assertTrue(spoken.contains("5. Title 5"))
+        assertTrue(!spoken.contains("6. Title 6"))
+
+        val machine = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200, maxRestarts = 3, resultTimeoutMs = 1000)
+        val press = machine.onPress(0)
+        assertTrue(press.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StartRecognizer))
+        assertTrue(machine.onReady(10).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.ReadyCue))
+        machine.onPartial("deep military", 100)
+        val restart = machine.onFinal("deep military strategy", 200)
+        assertTrue(restart.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.RestartSegment))
+        machine.onPartial("on Wikipedia", 400)
+        val release = machine.onRelease(800)
+        assertTrue(release.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.ReleaseCue))
+        assertTrue(release.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        assertTrue(release.none { it is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send })
+        val arrived = machine.onFinal("on Wikipedia", 850)
+        val sent = arrived.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single()
+        assertEquals("deep military strategy on Wikipedia", sent.text)
+        assertTrue(machine.onFinal("late duplicate", 900).isEmpty())
+
+        val partialMachine = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200)
+        partialMachine.onPress(0)
+        partialMachine.onReady(10)
+        partialMachine.onPartial("search for saladin", 100)
+        val wait = partialMachine.onRelease(500)
+        assertTrue(wait.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        val fallback = partialMachine.onTimeout()
+        assertEquals(
+            "search for saladin",
+            fallback.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+        assertTrue(partialMachine.onFinal("search for saladin later", 1600).isEmpty())
+
+        val readyFinal = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200, maxRestarts = 0)
+        readyFinal.onPress(0)
+        readyFinal.onFinal("already done", 100)
+        val immediate = readyFinal.onRelease(600)
+        assertEquals(
+            "already done",
+            immediate.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+        assertTrue(immediate.none { it == uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening })
+
+        val shortTap = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 280)
+        shortTap.onPress(0)
+        val ignored = shortTap.onRelease(50)
+        assertTrue(ignored.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Cancel))
+        assertTrue(ignored.none { it is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send })
+
+        val toggle = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 280)
+        assertTrue(toggle.onToggle(0).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StartRecognizer))
+        toggle.onFinal("toggle words", 200)
+        val toggleWait = toggle.onToggle(400)
+        assertTrue(toggleWait.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        val toggleDone = toggle.onFinal("", 450)
+        assertEquals(
+            "toggle words",
+            toggleDone.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+
+        val silence = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200)
+        silence.onPress(0)
+        silence.onPartial("hello", 100)
+        val earlyEnd = silence.onFinal("hello there", 200)
+        assertTrue(earlyEnd.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.RestartSegment))
+        assertTrue(silence.onTick(3199).isEmpty())
+        val silenceEnd = silence.onTick(3200)
+        assertEquals(
+            "hello there",
+            silenceEnd.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+        assertTrue(silence.onRelease(3300).isEmpty())
+        assertTrue(silence.onFinal("should ignore", 3400).isEmpty())
+
+        val toggleSilence = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200)
+        toggleSilence.onToggle(0)
+        toggleSilence.onPartial("toggle pause", 50)
+        assertTrue(toggleSilence.onSegmentEnded(100, silence = true).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.RestartSegment))
+        assertTrue(toggleSilence.onTick(3099).isEmpty())
+        val toggleSilenceEnd = toggleSilence.onTick(3100)
+        assertEquals(
+            "toggle pause",
+            toggleSilenceEnd.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+        assertEquals(uk.pixelinteractor.app.speech.HoldToTalkMachine.Phase.IDLE, toggleSilence.phase)
+        assertTrue(toggleSilence.onToggle(3100).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StartRecognizer))
+
+        val noSpeech = uk.pixelinteractor.app.speech.HoldToTalkMachine(startWaitMs = 8000)
+        noSpeech.onPress(0)
+        assertTrue(noSpeech.onTick(7999).isEmpty())
+        val none = noSpeech.onTick(8000)
+        assertTrue(none.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Speak>().single().message.contains("did not hear"))
+        assertEquals(3000L, uk.pixelinteractor.app.speech.HoldToTalkMachine.SILENCE_MS)
+
+        val paused = uk.pixelinteractor.app.speech.HoldToTalkMachine()
+        paused.onPress(0)
+        assertTrue(paused.onPause().contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Cancel))
+        assertEquals(uk.pixelinteractor.app.speech.HoldToTalkMachine.Phase.IDLE, paused.phase)
+
+        assertEquals(
+            "Hold to talk. Double tap and hold while speaking, then release.",
+            uk.pixelinteractor.app.speech.HoldToTalkButton.LABEL
+        )
+        assertTrue(!uk.pixelinteractor.app.speech.SpeechListenPolicy.AUTO_LISTEN)
     }
 }

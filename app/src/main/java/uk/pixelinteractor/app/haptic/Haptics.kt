@@ -18,6 +18,8 @@ class Haptics(context: Context) {
     fun fieldFilled() = pulse(40, 80)
     fun listenStart() = pulse(25, 60)
     fun listenStop() = pulse(25, 60)
+    fun holdReady() = pulse(35, 140)
+    fun holdRelease() = waveform(longArrayOf(0, 20, 40, 55))
     fun successBig() = waveform(longArrayOf(0, 80, 50, 180, 50, 220))
     fun error() = waveform(longArrayOf(0, 180, 70, 180))
     fun mark() = pulse(50, 120)

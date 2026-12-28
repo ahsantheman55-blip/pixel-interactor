@@ -55,6 +55,14 @@ object RequestCleaner {
         "who was",
         "what are",
         "explore",
+        "do some research on",
+        "do some research about",
+        "do some research",
+        "i want to study",
+        "research on",
+        "research about",
+        "research",
+        "study",
         "find",
         "search"
     ).sortedByDescending { it.length }

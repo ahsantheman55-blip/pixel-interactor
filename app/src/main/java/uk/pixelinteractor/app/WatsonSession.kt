@@ -120,7 +120,7 @@ object WatsonSession {
     }
 
     fun maybeListen() {
-        // 0.8.7 listens only when Listen is tapped.
+        // 0.8.9 listens only while Hold to talk is held, or in toggle mode.
     }
 
     fun forceListen() {
@@ -136,13 +136,13 @@ object WatsonSession {
     private fun explainListenFailure(context: Context, code: Int) {
         listenFailures++
         if (uk.pixelinteractor.app.speech.SpeechErrors.shouldPromptRetry(code) || code == -1) {
-            speak(context, "Didn't catch that. Tap Listen and try again.")
+            speak(context, "Didn't catch that. Hold to talk and try again.")
             return
         }
         if (explainedListen) return
         explainedListen = true
         val cause = uk.pixelinteractor.app.speech.SpeechErrors.humanName(code)
-        speak(context, "Speech recognition hit a $cause. Tap Listen and try again.")
+        speak(context, "Speech recognition hit a $cause. Hold to talk and try again.")
     }
 
     fun speak(context: Context, text: String, interrupt: Boolean = true) {

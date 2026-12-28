@@ -1,144 +1,162 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#FF101418"
-    android:fillViewport="true">
+    android:orientation="vertical"
+    android:padding="16dp">
 
-    <LinearLayout
+    <TextView
+        android:id="@+id/title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="24dp">
+        android:contentDescription="Watson, voice navigator"
+        android:text="Watson"
+        android:textColor="#FFF4F1E8"
+        android:textSize="28sp"
+        android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:contentDescription="Watson, voice navigator"
-            android:text="Watson"
-            android:textColor="#FFF4F1E8"
-            android:textSize="36sp"
-            android:textStyle="bold" />
+    <uk.pixelinteractor.app.speech.HoldToTalkButton
+        android:id="@+id/listenButton"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:contentDescription="Hold to talk. Double tap and hold while speaking, then release."
+        android:importantForAccessibility="yes"
+        android:minHeight="240dp"
+        android:text="Hold to talk"
+        android:textSize="32sp"
+        android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/listenButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:contentDescription="Listen. Speak to Watson"
-            android:importantForAccessibility="yes"
-            android:minHeight="88dp"
-            android:text="Listen / Speak to Watson"
-            android:textSize="26sp"
-            android:textStyle="bold" />
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:contentDescription="@string/status_ready"
+        android:importantForAccessibility="yes"
+        android:text="@string/status_ready"
+        android:textColor="#FFF4F1E8"
+        android:textSize="20sp" />
 
-        <TextView
-            android:id="@+id/shortlistHeading"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:contentDescription="@string/shortlist_heading"
-            android:text="@string/shortlist_heading"
-            android:textColor="#FFE0B15A"
-            android:textSize="22sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+    <Button
+        android:id="@+id/googleVoiceSheet"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Use Google voice sheet"
+        android:minHeight="56dp"
+        android:text="Use Google voice sheet"
+        android:textSize="18sp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="0.45"
+        android:fillViewport="true">
 
         <LinearLayout
-            android:id="@+id/shortlist"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="vertical"
-            android:visibility="gone" />
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:contentDescription="@string/status_ready"
-            android:importantForAccessibility="yes"
-            android:text="@string/status_ready"
-            android:textColor="#FFF4F1E8"
-            android:textSize="22sp" />
+            <TextView
+                android:id="@+id/shortlistHeading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:contentDescription="@string/shortlist_heading"
+                android:text="@string/shortlist_heading"
+                android:textColor="#FFE0B15A"
+                android:textSize="22sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/hint"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Speak a command. No wake word. Say go to sleep when you want the screen to rest. This is not a screen reader."
-            android:textColor="#FFD5D0C4"
-            android:textSize="18sp" />
+            <LinearLayout
+                android:id="@+id/shortlist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical"
+                android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/grokKeyLabel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:text="@string/grok_key_label"
-            android:textColor="#FFD5D0C4"
-            android:textSize="18sp" />
+            <TextView
+                android:id="@+id/hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Hold to talk, then speak. No wake word. Say go to sleep when you want the screen to rest. This is not a screen reader."
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
 
-        <EditText
-            android:id="@+id/grokKey"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:contentDescription="@string/grok_key_label"
-            android:hint="@string/grok_key_hint"
-            android:importantForAccessibility="yes"
-            android:inputType="textPassword"
-            android:minHeight="56dp"
-            android:textColor="#FFF4F1E8"
-            android:textColorHint="#FFD5D0C4"
-            android:textSize="18sp" />
+            <TextView
+                android:id="@+id/grokKeyLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="@string/grok_key_label"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
 
-        <Button
-            android:id="@+id/saveGrokKey"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:minHeight="64dp"
-            android:text="@string/save_grok_key"
-            android:textSize="20sp" />
+            <EditText
+                android:id="@+id/grokKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="@string/grok_key_label"
+                android:hint="@string/grok_key_hint"
+                android:importantForAccessibility="yes"
+                android:inputType="textPassword"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
 
-        <Button
-            android:id="@+id/launchGemini"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            android:minHeight="64dp"
-            android:text="@string/launch_gemini"
-            android:textSize="20sp" />
+            <Button
+                android:id="@+id/saveGrokKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/save_grok_key"
+                android:textSize="18sp" />
 
-        <Button
-            android:id="@+id/launchChatgpt"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:minHeight="64dp"
-            android:text="@string/launch_chatgpt"
-            android:textSize="20sp" />
+            <Button
+                android:id="@+id/launchGemini"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:minHeight="56dp"
+                android:text="@string/launch_gemini"
+                android:textSize="18sp" />
 
-        <Button
-            android:id="@+id/openAccessibility"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:minHeight="64dp"
-            android:text="@string/open_accessibility"
-            android:textSize="20sp" />
+            <Button
+                android:id="@+id/launchChatgpt"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/launch_chatgpt"
+                android:textSize="18sp" />
 
-        <WebView
-            android:id="@+id/aiWeb"
-            android:layout_width="match_parent"
-            android:layout_height="520dp"
-            android:layout_marginTop="16dp"
-            android:contentDescription="Watson embedded browser"
-            android:importantForAccessibility="yes"
-            android:visibility="gone" />
-    </LinearLayout>
-</ScrollView>
+            <Button
+                android:id="@+id/openAccessibility"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/open_accessibility"
+                android:textSize="18sp" />
+
+            <WebView
+                android:id="@+id/aiWeb"
+                android:layout_width="match_parent"
+                android:layout_height="520dp"
+                android:layout_marginTop="16dp"
+                android:contentDescription="Watson embedded browser"
+                android:importantForAccessibility="yes"
+                android:visibility="gone" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

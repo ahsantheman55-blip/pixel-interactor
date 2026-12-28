@@ -26,7 +26,8 @@ object HeardRoute {
     data class State(
         val listActive: Boolean = false,
         val listSize: Int = 0,
-        val awaitingTopic: Boolean = false
+        val awaitingTopic: Boolean = false,
+        val awaitingYoutube: Boolean = false
     )
 
     data class Decision(
@@ -58,6 +59,15 @@ object HeardRoute {
             return Decision(Action.UNHANDLED, heard, cleaned, command = command, filters = filters)
         }
 
+        if (state.awaitingYoutube && !isHardControl(spoken, command)) {
+            val topic = topicKeepingFilters(cleaned, filters, wiki = false)
+            return if (topic.isBlank()) {
+                Decision(Action.YOUTUBE_ASK, heard, cleaned, command = command, filters = filters)
+            } else {
+                Decision(Action.YOUTUBE_SEARCH, heard, cleaned, topic, command, filters)
+            }
+        }
+
         if (state.awaitingTopic && !isHardControl(spoken, command)) {
             return topicDecision(heard, cleaned, command, filters, spoken, fallbackWeb = true)
         }
@@ -65,7 +75,7 @@ object HeardRoute {
         if (state.listActive && state.listSize > 0 && ResultPick.index(cleaned, state.listSize) != null) {
             return Decision(Action.RESULT_PICK, heard, cleaned, command = command, filters = filters)
         }
-        if (!state.listActive && looksLikeBarePick(spoken)) {
+        if (!state.listActive && ResultPick.isWholePick(cleaned)) {
             return Decision(Action.UNHANDLED, heard, cleaned, command = command, filters = filters)
         }
 
@@ -143,7 +153,7 @@ object HeardRoute {
     fun unhandledSpoken(heard: String, listActive: Boolean = false): String {
         val words = heard.trim().ifBlank { "nothing" }
         val numberHint = if (listActive) " If a list is open, you can also say a number." else ""
-        return "I heard: $words. I could not find a search or command for that. Tap Listen and try again.$numberHint"
+        return "I heard: $words. I could not find a search or command for that. Hold to talk and try again.$numberHint"
     }
 
     fun askTopicSpoken(): String = "What topic should I search for?"
@@ -187,6 +197,7 @@ object HeardRoute {
 
     private fun isNaturalExplore(spoken: String, command: ParsedCommand): Boolean {
         if (command.kind == ParsedCommand.Kind.UNKNOWN) return spoken.isNotBlank()
+        if (isOrdinaryResearch(spoken, command)) return true
         if (command.kind == ParsedCommand.Kind.READ_ONLY && spoken.startsWith("read about ")) return true
         if (spoken.startsWith("search for ") || spoken.startsWith("tell me about ") ||
             spoken.startsWith("what is ") || spoken.startsWith("find me ") ||
@@ -222,6 +233,7 @@ object HeardRoute {
             ParsedCommand.Kind.WIKI_LOOKUP,
             ParsedCommand.Kind.YOUTUBE_SEARCH,
             ParsedCommand.Kind.YOUTUBE_LECTURE -> false
+            ParsedCommand.Kind.RESEARCH, ParsedCommand.Kind.STUDY -> !isOrdinaryResearch(spoken, command)
             ParsedCommand.Kind.READ_ONLY -> !spoken.startsWith("read about ")
             ParsedCommand.Kind.TAP -> spoken.startsWith("tap ") || spoken.startsWith("click ") ||
                 spoken.startsWith("open ")
@@ -233,10 +245,14 @@ object HeardRoute {
         return value.contains('.') || value in setOf("this site", "this website", "this page")
     }
 
-    private fun looksLikeBarePick(spoken: String): Boolean {
-        if (spoken in setOf("that one", "this one", "open that", "open it", "that")) return true
-        return spoken.matches(Regex("""(?:number|open|play|read|choose)\s+\d+""")) ||
-            spoken.matches(Regex("""\d+""")) ||
-            spoken in setOf("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+    private fun isOrdinaryResearch(spoken: String, command: ParsedCommand): Boolean {
+        if (spoken.startsWith("deep research") || spoken.startsWith("light research")) return false
+        if (spoken.startsWith("research ") || spoken == "research" ||
+            spoken.startsWith("study ") || spoken == "study" ||
+            spoken.startsWith("do some research") || spoken.startsWith("i want to study ")
+        ) {
+            return true
+        }
+        return command.kind == ParsedCommand.Kind.STUDY && spoken.startsWith("study")
     }
 }

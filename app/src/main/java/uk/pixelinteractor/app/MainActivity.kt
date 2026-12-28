@@ -26,6 +26,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var grokKey: EditText
     private var greeted = false
     private var aiPane: AiWebPane? = null
+    private var holdSession: uk.pixelinteractor.app.speech.HoldToTalkSession? = null
+    private var holdListening = false
     private val voiceSheet = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         when {
             result.resultCode == RESULT_CANCELED -> speakListenFailure("cancelled")
@@ -47,7 +49,8 @@ class MainActivity : AppCompatActivity() {
         grokKey = findViewById(R.id.grokKey)
         WatsonSession.ensure(this)
         bindAiPane()
-        findViewById<Button>(R.id.listenButton).setOnClickListener { startListenFromButton() }
+        bindHoldToTalk()
+        findViewById<Button>(R.id.googleVoiceSheet).setOnClickListener { startGoogleVoiceSheet() }
         WatsonSession.requestListenPermission = { runOnUiThread { requestMicThenListen() } }
         WatsonSession.launchVoiceSheet = { runOnUiThread { openVoiceSheet() } }
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
@@ -128,10 +131,13 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         WatsonSession.watsonInForeground = false
-        // Listening starts only from the Listen button.
+        holdListening = false
+        holdSession?.pause()
     }
 
     override fun onDestroy() {
+        holdSession?.destroy()
+        holdSession = null
         WatsonSession.statusSink = null
         WatsonSession.shortlistSink = null
         super.onDestroy()
@@ -230,7 +236,75 @@ class MainActivity : AppCompatActivity() {
         // Leave TalkBack's accessibility volume alone. Watson speaks on the media stream.
     }
 
-    private fun startListenFromButton() {
+    private fun bindHoldToTalk() {
+        val button = findViewById<uk.pixelinteractor.app.speech.HoldToTalkButton>(R.id.listenButton)
+        holdSession = uk.pixelinteractor.app.speech.HoldToTalkSession(this) { effect ->
+            runOnUiThread { handleHoldEffect(effect) }
+        }
+        button.onHoldStart = { beginHold(toggle = false) }
+        button.onHoldEnd = { endHold() }
+        button.onToggle = { toggleHold() }
+    }
+
+    private fun beginHold(toggle: Boolean) {
+        if (WatsonSession.ready) WatsonSession.tts.stop()
+        if (!hasMic()) {
+            speakListenFailure("permission")
+            requestMicThenListen()
+            return
+        }
+        holdListening = true
+        setStatus("Listening")
+        applyAwake(true)
+        if (WatsonSession.ready) WatsonSession.navigator.wakeForListen()
+        if (toggle) holdSession?.toggle() else holdSession?.press()
+    }
+
+    private fun endHold() {
+        if (!holdListening) return
+        holdSession?.release()
+    }
+
+    private fun toggleHold() {
+        if (!hasMic()) {
+            speakListenFailure("permission")
+            requestMicThenListen()
+            return
+        }
+        if (!holdListening) {
+            beginHold(toggle = true)
+        } else {
+            holdSession?.toggle()
+        }
+    }
+
+    private fun handleHoldEffect(effect: uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect) {
+        when (effect) {
+            uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.ReadyCue -> {
+                if (WatsonSession.ready) WatsonSession.haptics.holdReady()
+                uk.pixelinteractor.app.speech.Chime.ready()
+            }
+            uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.ReleaseCue -> {
+                if (WatsonSession.ready) WatsonSession.haptics.holdRelease()
+            }
+            is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send -> {
+                holdListening = false
+                setStatus("Heard")
+                WatsonSession.navigator.onHeard(effect.text)
+            }
+            is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Speak -> {
+                holdListening = false
+                setStatus(effect.message)
+                WatsonSession.speak(this, effect.message)
+            }
+            uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Cancel -> {
+                holdListening = false
+            }
+            else -> {}
+        }
+    }
+
+    private fun startGoogleVoiceSheet() {
         if (WatsonSession.ready) WatsonSession.tts.stop()
         if (!hasMic()) {
             speakListenFailure("permission")
@@ -239,7 +313,7 @@ class MainActivity : AppCompatActivity() {
         }
         setStatus("Listening")
         applyAwake(true)
-        WatsonSession.forceListen()
+        openVoiceSheet()
     }
 
     private fun openVoiceSheet() {

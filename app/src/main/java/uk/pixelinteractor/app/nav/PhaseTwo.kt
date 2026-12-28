@@ -75,6 +75,7 @@ class PhaseTwo(
     private val conversation = mutableListOf<Pair<String, String>>()
     private var awaitingWikiTopic: Boolean = false
     private var awaitingSearchTopic: Boolean = false
+    private var awaitingYoutubeTopic: Boolean = false
     private var wikiCandidates: List<uk.pixelinteractor.app.research.WikipediaReader.Candidate> = emptyList()
     private var lastPickIndex: Int = 0
     private val wikiBook = uk.pixelinteractor.app.research.WikiBook(java.io.File(context.filesDir, "watson_book.md"))
@@ -155,25 +156,35 @@ class PhaseTwo(
         if (command.kind == ParsedCommand.Kind.GO_TO_SLEEP) {
             awaitingWikiTopic = false
             awaitingSearchTopic = false
+            awaitingYoutubeTopic = false
         }
-        if ((awaitingWikiTopic || awaitingSearchTopic) && text.isNotBlank() &&
+        if ((awaitingWikiTopic || awaitingSearchTopic || awaitingYoutubeTopic) && text.isNotBlank() &&
             command.kind != ParsedCommand.Kind.GO_TO_SLEEP &&
             command.kind != ParsedCommand.Kind.STOP_SPEAKING
         ) {
             val waitingWiki = awaitingWikiTopic
-            val preview = HeardRoute.decide(
+            val waitingYoutube = awaitingYoutubeTopic
+            val preview = HeardEntry.route(
                 text,
-                HeardRoute.State(listActive = listIsActive(), listSize = listSize(), awaitingTopic = true)
+                HeardRoute.State(
+                    listActive = listIsActive(),
+                    listSize = listSize(),
+                    awaitingTopic = awaitingSearchTopic || awaitingWikiTopic,
+                    awaitingYoutube = awaitingYoutubeTopic
+                )
             )
             if (preview.action != HeardRoute.Action.CONTROL) {
                 awaitingWikiTopic = false
                 awaitingSearchTopic = false
-                if (waitingWiki && preview.action != HeardRoute.Action.WIKI_HOME) startWikipedia(text)
+                awaitingYoutubeTopic = false
+                if (waitingYoutube) searchYoutubeList(text)
+                else if (waitingWiki && preview.action != HeardRoute.Action.WIKI_HOME) startWikipedia(text)
                 else applyHeardRoute(text)
                 return true
             }
             awaitingWikiTopic = false
             awaitingSearchTopic = false
+            awaitingYoutubeTopic = false
         }
         if (handleBookCommand(text)) return true
         if (handleRuleCommand(text)) return true
@@ -2537,7 +2548,7 @@ class PhaseTwo(
                     say(curated.spokenEmpty)
                     return@post
                 }
-                wikiCandidates = curated.items.map {
+                wikiCandidates = curated.items.take(5).map {
                     uk.pixelinteractor.app.research.WikipediaReader.Candidate(it.title, it.snippet, it.url)
                 }
                 activeListKind = "wikipedia"
@@ -2617,6 +2628,7 @@ class PhaseTwo(
             uk.pixelinteractor.app.research.RequestCleaner.youtubeQuery(parsed.query.ifBlank { spokenTopic })
         )
         if (query.isBlank()) {
+            awaitingYoutubeTopic = true
             awaitingSearchTopic = true
             say("What should I search for on YouTube?")
             return
@@ -2634,7 +2646,7 @@ class PhaseTwo(
             }
             lastFullItems = pool
             val curated = uk.pixelinteractor.app.research.CurationEngine.apply(pool, parsed, ruleBook)
-            val kept = curated.items.mapNotNull { item -> hits.firstOrNull { it.watchUrl() == item.url } }
+            val kept = curated.items.mapNotNull { item -> hits.firstOrNull { it.watchUrl() == item.url } }.take(5)
             main.post {
                 if (hits.isEmpty()) {
                     val saved = if (article.active) "Saved your place in ${article.title}. " else ""
@@ -2815,12 +2827,13 @@ class PhaseTwo(
     }
 
     private fun applyHeardRoute(text: String): Boolean {
-        val decision = HeardRoute.decide(
+        val decision = HeardEntry.route(
             text,
             HeardRoute.State(
                 listActive = listIsActive(),
                 listSize = listSize(),
-                awaitingTopic = awaitingSearchTopic || awaitingWikiTopic
+                awaitingTopic = awaitingSearchTopic || awaitingWikiTopic,
+                awaitingYoutube = awaitingYoutubeTopic
             )
         )
         return when (decision.action) {
@@ -2837,6 +2850,7 @@ class PhaseTwo(
                 true
             }
             HeardRoute.Action.YOUTUBE_ASK -> {
+                awaitingYoutubeTopic = true
                 awaitingSearchTopic = true
                 say("What should I search for on YouTube?")
                 true
@@ -2916,10 +2930,10 @@ class PhaseTwo(
             }
             "web" -> {
                 webHits = curated.items.map { uk.pixelinteractor.app.research.WebSearch.Hit(it.title, it.url, it.snippet) }
-                say(webHits.mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
+                say(webHits.take(5).mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
             }
             else -> {
-                wikiCandidates = curated.items.map {
+                wikiCandidates = curated.items.take(5).map {
                     uk.pixelinteractor.app.research.WikipediaReader.Candidate(it.title, it.snippet, it.url)
                 }
                 say(uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(wikiCandidates))
@@ -2953,13 +2967,13 @@ class PhaseTwo(
                     say(curated.spokenEmpty.ifBlank { "I could not find external links for ${article.title}." })
                     return@post
                 }
-                refHits = curated.items.map {
+                refHits = curated.items.take(5).map {
                     uk.pixelinteractor.app.research.WikipediaReader.Candidate(it.title, it.snippet, it.url)
                 }
                 activeListKind = "references"
                 lastPickIndex = 0
                 showShortlist(refHits.map { ShortItem(it.title, it.url, it.url, "reference") }, !sandbox())
-                say(refHits.mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
+                say(refHits.take(5).mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
             }
         }
         return true
@@ -2993,11 +3007,11 @@ class PhaseTwo(
                     say(curated.spokenEmpty)
                     return@post
                 }
-                webHits = curated.items.map { uk.pixelinteractor.app.research.WebSearch.Hit(it.title, it.url, it.snippet) }
+                webHits = curated.items.take(5).map { uk.pixelinteractor.app.research.WebSearch.Hit(it.title, it.url, it.snippet) }
                 activeListKind = "web"
                 lastPickIndex = 0
                 showShortlist(webHits.map { ShortItem(it.title, it.snippet, it.url, "web") }, !sandbox())
-                say(webHits.mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it. ${curated.report}")
+                say(webHits.take(5).mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it. ${curated.report}")
             }
         }
     }

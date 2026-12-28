@@ -122,7 +122,7 @@ object CurationEngine {
         return text.length == phrase.length || !text[phrase.length].isLetterOrDigit()
     }
 
-    fun apply(items: List<Item>, filters: Filters, rules: RuleBook, keep: Int = 10): Outcome {
+    fun apply(items: List<Item>, filters: Filters, rules: RuleBook, keep: Int = 5): Outcome {
         val dropped = mutableListOf<Drop>()
         val kept = mutableListOf<Item>()
         for (item in items) {

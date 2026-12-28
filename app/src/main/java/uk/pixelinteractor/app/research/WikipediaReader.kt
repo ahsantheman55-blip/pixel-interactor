@@ -80,7 +80,7 @@ object WikipediaReader {
 
     fun spokenCandidates(candidates: List<Candidate>): String {
         if (candidates.isEmpty()) return "No Wikipedia articles were found."
-        return candidates.mapIndexed { index, candidate ->
+        return candidates.take(5).mapIndexed { index, candidate ->
             val snippet = candidate.snippet.take(140)
             "${index + 1}. ${candidate.title}${if (snippet.isBlank()) "" else " — $snippet"}"
         }.joinToString(". ") + ". Say a number to open it."
