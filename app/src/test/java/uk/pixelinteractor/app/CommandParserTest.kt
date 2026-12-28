@@ -510,4 +510,23 @@ class CommandParserTest {
         assertTrue(quota.contains("Claude"))
         assertEquals("PER_APP_BATTERY_USE_QUOTA_EXCEEDED", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("PER_APP_BATTERY_USE_QUOTA_EXCEEDED")))
     }
+
+    @Test
+    fun watson081SpeechErrors() {
+        val silence = uk.pixelinteractor.app.speech.SpeechErrors
+        assertTrue(silence.isSilence(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
+        assertTrue(silence.isSilence(android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+        assertTrue(!silence.isSilence(android.speech.SpeechRecognizer.ERROR_CLIENT))
+        assertTrue(!silence.needsRecreate(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
+        assertTrue(silence.needsRecreate(android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY))
+        assertTrue(silence.needsRecreate(android.speech.SpeechRecognizer.ERROR_AUDIO))
+        assertTrue(silence.needsRecreate(android.speech.SpeechRecognizer.ERROR_SERVER_DISCONNECTED))
+        assertTrue(silence.shouldFallbackFromOnDevice(android.speech.SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED))
+        assertTrue(silence.shouldFallbackFromOnDevice(android.speech.SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
+        assertTrue(silence.shouldFallbackFromOnDevice(android.speech.SpeechRecognizer.ERROR_CLIENT))
+        assertTrue(!silence.shouldFallbackFromOnDevice(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
+        assertEquals("recognizer busy", silence.humanName(android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY))
+        assertEquals("permission denied", silence.humanName(android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS))
+        assertEquals("language unavailable", silence.humanName(android.speech.SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
+    }
 }

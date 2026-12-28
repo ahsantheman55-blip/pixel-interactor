@@ -94,6 +94,10 @@ object WatsonSession {
                 }
             },
             onFailed = { code -> main.post { explainListenFailure(app, code) } },
+            onRecovered = {
+                listenFailures = 0
+                explainedListen = false
+            },
             canListen = { navigator.awake && !tts.speaking }
         )
         WatsonAccessibilityService.instance?.onAppChanged = { pkg ->
@@ -115,13 +119,15 @@ object WatsonSession {
     private var explainedListen = false
 
     private fun explainListenFailure(context: Context, code: Int) {
+        if (uk.pixelinteractor.app.speech.SpeechErrors.isSilence(code)) return
         listenFailures++
         if (explainedListen) return
         if (code != -1 && listenFailures < 4) return
         explainedListen = true
+        val cause = uk.pixelinteractor.app.speech.SpeechErrors.humanName(code)
         speak(
             context,
-            "Speech recognition is unavailable or keeps failing. Check the microphone permission and the Google speech service. I will keep trying, but I may not hear you until that is working."
+            "Speech recognition hit a $cause. I will keep trying. Check the microphone permission if this continues."
         )
     }
 

@@ -2,6 +2,7 @@ package uk.pixelinteractor.app.speech
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,32 +15,30 @@ class VoiceListener(
     private val onHeard: (String) -> Unit,
     private val onPartial: (String) -> Unit = {},
     private val onFailed: (Int) -> Unit = {},
+    private val onRecovered: () -> Unit = {},
     private val canListen: () -> Boolean = { true }
 ) : RecognitionListener {
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    private var listening = false
+    private var usingOnDevice = false
+    private val retryRunnable = Runnable { listenNow() }
     @Volatile var running: Boolean = false
         private set
 
     fun start() {
         main.post {
-            if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-                onFailed(-1)
-                return@post
-            }
-            if (recognizer == null) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).also {
-                    it.setRecognitionListener(this)
-                }
-            }
             running = true
+            if (listening) return@post
             listenNow()
         }
     }
 
     fun stop() {
         running = false
+        listening = false
+        main.removeCallbacks(retryRunnable)
         main.post {
             recognizer?.cancel()
         }
@@ -47,6 +46,8 @@ class VoiceListener(
 
     fun destroy() {
         running = false
+        listening = false
+        main.removeCallbacks(retryRunnable)
         main.post {
             recognizer?.destroy()
             recognizer = null
@@ -55,8 +56,15 @@ class VoiceListener(
 
     private fun listenNow() {
         if (!running) return
+        main.removeCallbacks(retryRunnable)
+        if (listening) return
         if (!canListen()) {
             restartLater(400)
+            return
+        }
+        if (!ensureRecognizer()) {
+            onFailed(-1)
+            restartLater(3000)
             return
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -66,36 +74,83 @@ class VoiceListener(
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+            if (usingOnDevice) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         try {
+            listening = true
             recognizer?.startListening(intent)
         } catch (_: Exception) {
-            restartLater(400)
+            listening = false
+            recreateRecognizer()
+            restartLater(800)
         }
+    }
+
+    private fun ensureRecognizer(): Boolean {
+        if (recognizer != null) return true
+        val onDevice = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+        val cloud = SpeechRecognizer.isRecognitionAvailable(appContext)
+        if (!onDevice && !cloud) return false
+        recognizer = if (onDevice && !forceCloud) {
+            usingOnDevice = true
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+        } else {
+            usingOnDevice = false
+            SpeechRecognizer.createSpeechRecognizer(appContext)
+        }.also { it.setRecognitionListener(this) }
+        return true
+    }
+
+    private var forceCloud = false
+
+    private fun recreateRecognizer() {
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        recognizer = null
+        listening = false
     }
 
     private fun restartLater(delay: Long) {
         if (!running) return
-        main.postDelayed({ listenNow() }, delay)
+        main.removeCallbacks(retryRunnable)
+        main.postDelayed(retryRunnable, delay)
     }
 
-    override fun onReadyForSpeech(params: Bundle?) {}
+    override fun onReadyForSpeech(params: Bundle?) {
+        onRecovered()
+    }
     override fun onBeginningOfSpeech() {}
     override fun onRmsChanged(rmsdB: Float) {}
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEndOfSpeech() {}
 
     override fun onError(error: Int) {
-        onFailed(error)
-        val delay = when (error) {
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 600L
-            SpeechRecognizer.ERROR_CLIENT -> 500L
-            else -> 250L
+        listening = false
+        if (SpeechErrors.isSilence(error)) {
+            restartLater(300)
+            return
         }
-        restartLater(delay)
+        if (usingOnDevice && SpeechErrors.shouldFallbackFromOnDevice(error)) {
+            forceCloud = true
+            recreateRecognizer()
+            onFailed(error)
+            restartLater(800)
+            return
+        }
+        onFailed(error)
+        if (SpeechErrors.needsRecreate(error)) {
+            recreateRecognizer()
+            restartLater(1200)
+        } else {
+            restartLater(400)
+        }
     }
 
     override fun onResults(results: Bundle?) {
+        listening = false
+        onRecovered()
         val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
         if (heard.isNotBlank() && canListen()) onHeard(heard)
         restartLater(200)

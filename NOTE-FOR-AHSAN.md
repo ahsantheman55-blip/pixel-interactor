@@ -1,8 +1,10 @@
-# Note for Ahsan: Watson 0.8.0
+# Note for Ahsan: Watson 0.8.1
 
-Watson, version 0.8.0, is ready as a debug APK named `watson-0.8.0-debug.apk`. The package is `uk.pixelinteractor.app`, so it should update the installed app if that is the same package.
+Watson, version 0.8.1, is ready as a debug APK named `watson-0.8.1-debug.apk`. The package is `uk.pixelinteractor.app`, so it should update the installed app if that is the same package.
 
 This build was not tested on your phone.
+
+Speech recognition now ignores ordinary silence, avoids overlapping listen starts, and can use the phone's on-device recognizer. If recognition really fails, Watson names the cause.
 
 ## What changed
 
