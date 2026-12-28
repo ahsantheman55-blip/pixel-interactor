@@ -45,9 +45,15 @@ class PageDriver(
         webView.settings.javaScriptCanOpenWindowsAutomatically = false
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val url = request?.url?.toString().orEmpty()
-                if (url.startsWith("http://") || url.startsWith("https://")) return false
-                if (url.isNotBlank()) onExternal(url)
+                val url = httpsUrl(request?.url?.toString().orEmpty())
+                if (url.startsWith("https://")) {
+                    if (request?.url?.toString().orEmpty().startsWith("http://")) {
+                        webView.loadUrl(url)
+                        return true
+                    }
+                    return false
+                }
+                if (url.isNotBlank() && request?.isForMainFrame == true) onExternal(url)
                 return url.isNotBlank()
             }
 
@@ -64,7 +70,9 @@ class PageDriver(
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame == true) {
-                    onError("The page did not load. ${error?.description ?: "The site could not be opened."}")
+                    val description = error?.description?.toString().orEmpty()
+                    if (description.contains("ERR_ABORTED")) return
+                    onError("The page did not load. ${description.ifBlank { "The site could not be opened." }}")
                 }
             }
         }
@@ -74,7 +82,7 @@ class PageDriver(
         pageOpen = true
         lastFinishedUrl = ""
         webView.visibility = android.view.View.VISIBLE
-        webView.loadUrl(url)
+        webView.loadUrl(httpsUrl(url))
     }
 
     fun back(): Boolean {
@@ -158,6 +166,12 @@ class PageDriver(
             )
         } catch (_: Exception) {
             null
+        }
+    }
+
+    companion object {
+        fun httpsUrl(url: String): String {
+            return if (url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
         }
     }
 

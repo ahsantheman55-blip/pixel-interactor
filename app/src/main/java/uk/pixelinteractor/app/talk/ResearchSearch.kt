@@ -46,7 +46,7 @@ object ResearchSearch {
         "https://www.google.com/search?q=${enc(query)}&hl=en-GB"
 
     fun bingUrl(query: String): String =
-        "https://www.bing.com/search?q=${enc(query)}&setlang=en-GB&cc=GB"
+        "https://www.bing.com/search?q=${enc(query)}&form=QBLH&mkt=en-GB"
 
     fun duckUrl(query: String): String =
         "https://html.duckduckgo.com/html/?q=${enc(query)}"
@@ -141,7 +141,7 @@ object ResearchSearch {
     private fun enc(query: String) = URLEncoder.encode(query, StandardCharsets.UTF_8)
 
     private fun pad(value: String): String {
-        var out = value.replace('-', '+').replace('_', '/')
+        var out = value
         while (out.length % 4 != 0) out += "="
         return out
     }

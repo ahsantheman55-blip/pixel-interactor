@@ -72,7 +72,10 @@ object PageScripts {
     var ids=el.getAttribute && el.getAttribute('aria-labelledby');
     if(ids){ ids.split(/\s+/).forEach(function(id){ bits.push(textOf(document.getElementById(id))); }); }
     bits.push((el.getAttribute && el.getAttribute('aria-label'))||'');
-    bits.push(el.innerText||'', el.value||'', el.title||'', el.placeholder||'', el.name||'', el.id||'');
+    var tag=(el.tagName||'').toLowerCase();
+    var type=(el.type||'').toLowerCase();
+    var skipValue = tag==='textarea' || tag==='select' || (tag==='input' && type!=='submit' && type!=='button' && type!=='reset' && type!=='image');
+    bits.push(el.innerText||'', skipValue ? '' : (el.value||''), el.title||'', el.placeholder||'', el.name||'', el.id||'');
     var img=el.querySelector && el.querySelector('img[alt]');
     if(img) bits.push(img.getAttribute('alt')||'');
     return norm(bits.join(' '));
@@ -97,8 +100,7 @@ object PageScripts {
       var href=x.el.href||'';
       var dup=out.some(function(y){
         if(href && y.el.href && href===y.el.href) return true;
-        var a=norm(x.label), b=norm(y.label);
-        return a && b && (a.indexOf(b)>=0 || b.indexOf(a)>=0);
+        return !!(x.el.contains && y.el.contains && (x.el.contains(y.el) || y.el.contains(x.el)));
       });
       if(!dup) out.push(x);
     });
@@ -114,16 +116,16 @@ object PageScripts {
       });
     ranked=dedupe(ranked);
     if(!ranked.length) return {ok:false, reason:'not found'};
-    if(ranked.length>1 && ranked[0].score===ranked[1].score && (ranked[0].label||'').length===(ranked[1].label||'').length){
+    if(ranked.length>1 && ranked[0].score===ranked[1].score && Math.abs((ranked[0].label||'').length-(ranked[1].label||'').length)<=3 && norm(ranked[0].label)!==norm(ranked[1].label)){
       window.__watsonChoices=ranked.slice(0,5).map(function(x){return x.el;});
       return {ok:false, reason:'ambiguous', choices:ranked.slice(0,5).map(function(x){return x.label;})};
     }
     return {ok:true, el:ranked[0].el, label:ranked[0].label};
   }
   function setValue(el, value){
-    if(el.isContentEditable || (el.getAttribute && el.getAttribute('role')==='textbox')){
+    if(el.isContentEditable){
       el.focus();
-      if(el.isContentEditable) el.textContent=value; else el.value=value;
+      el.textContent=value;
       el.dispatchEvent(new Event('input',{bubbles:true}));
       el.dispatchEvent(new Event('change',{bubbles:true}));
       window.__watsonLast=el;
@@ -139,7 +141,11 @@ object PageScripts {
   function boxes(){
     return [].slice.call(document.querySelectorAll('input,textarea,[contenteditable=true],[role=textbox]')).filter(function(el){
       var t=(el.type||'text').toLowerCase();
-      return vis(el) && t!=='hidden' && t!=='submit' && t!=='button' && t!=='checkbox' && t!=='radio' && t!=='range' && t!=='file';
+      var tag=(el.tagName||'').toLowerCase();
+      if(!vis(el)) return false;
+      if(t==='hidden'||t==='submit'||t==='button'||t==='checkbox'||t==='radio'||t==='range'||t==='file'||t==='image'||t==='reset'||t==='color') return false;
+      if(el.getAttribute && el.getAttribute('role')==='textbox' && tag!=='input' && tag!=='textarea' && !el.isContentEditable) return false;
+      return true;
     });
   }
   function tickBoxes(){
@@ -325,7 +331,7 @@ $MATCHER
   }
   var allowConsent = consentPage() || hits.length===0;
   var clicks = window.__watsonConsentClicks||0;
-  if(allowConsent && clicks<2){
+  if(allowConsent && clicks<1){
     var consent=[].slice.call(document.querySelectorAll('button,input[type=submit]')).filter(function(el){
       var t=((el.innerText||el.value||'')+'').toLowerCase().trim();
       return t==='accept all' || t==='i agree' || t==='accept' || t==='accept all cookies' || t.indexOf('accept all')===0;
@@ -483,6 +489,7 @@ $MATCHER
     if(${js(action)}==='pause') m.pause();
     if(${js(action)}==='up') m.volume=Math.min(1,(m.volume||0)+0.1);
     if(${js(action)}==='down') m.volume=Math.max(0,(m.volume||0)-0.1);
+    if(${js(action)}==='mute') { m.muted=true; m.volume=0; }
     if(${js(action)}.indexOf('set:')===0) m.volume=Math.max(0, Math.min(1, parseFloat(${js(action)}.substring(4))/100));
     return JSON.stringify({ok:true, volume:m.volume, paused:m.paused});
   } catch(e) { return JSON.stringify({ok:false, reason:String(e)}); }

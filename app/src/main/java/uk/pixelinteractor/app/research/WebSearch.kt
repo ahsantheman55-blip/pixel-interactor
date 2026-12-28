@@ -25,19 +25,67 @@ object WebSearch {
         val html = if (lite.ok && lite.text.isNotBlank()) lite else PageFetch.searchDuckDuckGo(query)
         if (html.ok || html.text.isNotBlank()) {
             val parsed = parse(html.text)
-            if (parsed.isNotEmpty()) return parsed
-            val fallback = PageFetch.parseSearchHits(html.text, 20).map { Hit(it.first, it.second, "") }
-            if (fallback.isNotEmpty()) return fallback
+            val kept = keepEngine(parsed.ifEmpty { PageFetch.parseSearchHits(html.text, 20).map { Hit(it.first, it.second, "") } }, query)
+            if (kept.isNotEmpty()) return kept
         }
-        return bing(query)
+        val bingHits = keepEngine(bing(query), query)
+        if (bingHits.isNotEmpty()) return bingHits
+        return keepEngine(mwmbl(query), query)
     }
 
     fun bing(query: String): List<Hit> {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
-        val url = "https://www.bing.com/search?q=$encoded&setlang=en-GB&cc=GB"
+        val url = "https://www.bing.com/search?q=$encoded&form=QBLH&mkt=en-GB"
         val html = PageFetch.get(url, userAgent = PageFetch.MOBILE_CHROME_UA)
         if (html.text.isBlank()) return emptyList()
         return parseBing(html.text)
+    }
+
+    fun mwmbl(query: String): List<Hit> {
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
+        val raw = PageFetch.get("https://api.mwmbl.org/api/v1/search/?s=$encoded", timeoutMs = 6000)
+        if (raw.text.isBlank()) return emptyList()
+        return try {
+            val array = org.json.JSONArray(raw.text)
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val url = item.optString("url")
+                val title = item.optJSONArray("title")?.optJSONObject(0)?.optString("value").orEmpty()
+                    .ifBlank { item.optString("title") }
+                val snippet = item.optJSONArray("extract")?.optJSONObject(0)?.optString("value").orEmpty()
+                if (title.isBlank() || !url.startsWith("http")) null else Hit(title, url, snippet)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun keepEngine(hits: List<Hit>, query: String): List<Hit> {
+        if (hits.isEmpty()) return emptyList()
+        val kept = hits.filter { relevant(it, query) }
+        if (kept.size * 3 < hits.size) return emptyList()
+        return onePerHost(kept)
+    }
+
+    fun relevant(hit: Hit, query: String): Boolean {
+        val hay = "${hit.title} ${hit.snippet} ${hit.url}".lowercase()
+        val keys = RequestCleaner.keywords(query).split(Regex("\\s+")).filter { it.length >= 3 }
+        if (keys.isEmpty()) return true
+        return keys.any { key ->
+            hay.contains(key) || (key.length >= 5 && hay.contains(key.take(5)))
+        }
+    }
+
+    fun onePerHost(hits: List<Hit>): List<Hit> {
+        val seen = mutableSetOf<String>()
+        return hits.filter { hit ->
+            val host = try {
+                java.net.URI(hit.url).host.orEmpty().lowercase().removePrefix("www.")
+            } catch (_: Exception) {
+                hit.url
+            }
+            host.isNotBlank() && seen.add(host)
+        }
     }
 
     fun parseBing(html: String): List<Hit> {

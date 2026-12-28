@@ -62,7 +62,7 @@ class TalkController(
         headings = snapshot.headings
         links = snapshot.links
         if (pendingSerpQuery.isNotBlank()) {
-            handleSerpPage(serpGeneration)
+            if (serpHostMatches(snapshot.url)) handleSerpPage(serpGeneration)
             return
         }
         if (snapshot.url == lastSpokenUrl) return
@@ -81,6 +81,7 @@ class TalkController(
         }
         cancelSerp()
         val command = TalkCommands.parse(text)
+        if (command.kind != TalkCommands.Kind.PICK) lastClear = false
         when (command.kind) {
             TalkCommands.Kind.STOP -> {
                 stopSpeech()
@@ -129,7 +130,7 @@ class TalkController(
             TalkCommands.Kind.VOLUME_UP -> speak(changeVolume(1, null, false))
             TalkCommands.Kind.VOLUME_DOWN -> speak(changeVolume(-1, null, false))
             TalkCommands.Kind.SET_VOLUME -> speak(changeVolume(0, command.number, command.percent))
-            TalkCommands.Kind.MUTE -> speak(changeVolume(0, 0, false))
+            TalkCommands.Kind.MUTE -> mute()
             TalkCommands.Kind.SAVE_THIS -> savePassage()
             TalkCommands.Kind.SAVE_PAGE -> savePage()
             TalkCommands.Kind.REMEMBER -> remember(command.argument)
@@ -295,18 +296,22 @@ class TalkController(
             if (generation != serpGeneration || pendingSerpQuery.isBlank()) return@extractSerp
             if (consent) {
                 serpConsentClicks += 1
-                if (serpConsentClicks <= 2) {
+                if (serpConsentClicks <= 1) {
                     main.postDelayed({ handleSerpPage(generation) }, 900)
                 } else {
                     advanceSerp("consent")
                 }
                 return@extractSerp
             }
-            if (hits.isEmpty()) {
+            val relevant = uk.pixelinteractor.app.research.WebSearch.keepEngine(
+                hits.map { uk.pixelinteractor.app.research.WebSearch.Hit(it.first, it.second, "") },
+                query
+            )
+            if (relevant.isEmpty()) {
                 advanceSerp("empty")
                 return@extractSerp
             }
-            finishSerp(hits, query)
+            finishSerp(relevant.map { it.title to it.url }, query)
         }
     }
 
@@ -315,11 +320,15 @@ class TalkController(
         if (serpStage >= 2) {
             val leftover = results
             val query = pendingSerpQuery
+            val goTo = pendingGoTo
             pendingSerpQuery = ""
             pendingGoTo = false
-            if (leftover.isNotEmpty()) {
-                speak("Web results were unavailable.")
-                showResults(leftover, "")
+            if (goTo) {
+                speak("The site could not be found.")
+            } else if (leftover.isNotEmpty()) {
+                results = leftover.take(5)
+                listMode = "results"
+                speak("Web results were unavailable. " + spokenResults(results) + " Say a number to open it.")
             } else {
                 speak("I loaded the search pages for $query but could not read results from them.")
             }
@@ -379,7 +388,7 @@ class TalkController(
                             lastClear = false
                             speak("Cleared.")
                         }
-                        obj?.optBoolean("ok") == true && obj.has("value") -> speakTyped(raw, "choice $number")
+                        obj?.optBoolean("ok") == true && obj.has("value") -> speak("${obj.optString("label").ifBlank { "Choice $number" }} is now ${obj.optString("value")}.")
                         obj?.optBoolean("ok") == true -> afterClick(raw, "choice $number")
                         else -> speak("There is no choice $number.")
                     }
@@ -567,6 +576,30 @@ class TalkController(
         }
     }
 
+    private fun mute() {
+        if (!driver.pageOpen) {
+            stopSpeech()
+            speak("Stopped.")
+            return
+        }
+        driver.eval(PageScripts.media("mute")) { raw ->
+            if (jsonOk(raw)) speak("Page media muted.")
+            else {
+                stopSpeech()
+                speak("Stopped.")
+            }
+        }
+    }
+
+    private fun serpHostMatches(url: String): Boolean {
+        val host = hostOf(url)
+        return when (serpStage) {
+            0 -> host.contains("google.")
+            1 -> host.contains("bing.")
+            else -> host.contains("duckduckgo.")
+        }
+    }
+
     private fun media(action: String) {
         driver.eval(PageScripts.media(action)) { raw ->
             if (jsonOk(raw)) speak("Page media $action.")
@@ -602,7 +635,7 @@ class TalkController(
             absolute == null -> (audio.getStreamVolume(AudioManager.STREAM_MUSIC) + delta).coerceIn(0, max)
             percent -> ((absolute / 100.0) * max).toInt().coerceIn(0, max)
             else -> absolute.coerceIn(0, max)
-        }
+        }.coerceAtLeast(1)
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         return "Volume is now $target of $max."
     }
