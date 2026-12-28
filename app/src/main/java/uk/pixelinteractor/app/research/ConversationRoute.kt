@@ -59,7 +59,11 @@ object ConversationRoute {
         ParsedCommand.Kind.NEW_CONVERSATION,
         ParsedCommand.Kind.OPEN_SITE,
         ParsedCommand.Kind.STOP_SPEAKING,
-        ParsedCommand.Kind.LAUNCH_APP
+        ParsedCommand.Kind.LAUNCH_APP,
+        ParsedCommand.Kind.WIKI_LOOKUP,
+        ParsedCommand.Kind.YOUTUBE_LECTURE,
+        ParsedCommand.Kind.RETURN_ARTICLE,
+        ParsedCommand.Kind.READ_MORE
     )
 
     fun shouldConverse(kind: ParsedCommand.Kind, text: String): Boolean {
@@ -94,6 +98,7 @@ object ConversationRoute {
             No markdown, no raw URLs, no bullet symbols.
             Separate any background context from the user's actual question.
             Answer the question. Never echo the user's whole message back.
+            If Ahsan clearly wants Wikipedia, a YouTube lecture, to return to the article, or to read more, put one directive first: [ACTION:WIKI:query], [ACTION:YOUTUBE:query], [ACTION:RETURN_ARTICLE], or [ACTION:READ_MORE]. Then speak the reply.
             Context: ${contextSummary.ifBlank { "none" }}
             Recent conversation:
             ${turns.ifBlank { "none" }}

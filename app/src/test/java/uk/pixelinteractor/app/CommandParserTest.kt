@@ -607,9 +607,9 @@ class CommandParserTest {
                 "What is the weather like for a walk?"
             )
         )
-        assertEquals(ParsedCommand.Kind.OPEN_SITE, CommandParser.parse("go on wikipedia").kind)
-        assertEquals(ParsedCommand.Kind.OPEN_SITE, CommandParser.parse("go to wikipedia").kind)
-        assertEquals(ParsedCommand.Kind.OPEN_SITE, CommandParser.parse("open wikipedia").kind)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("go on wikipedia").kind)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("go to wikipedia").kind)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("open wikipedia").kind)
         assertEquals("wikipedia", uk.pixelinteractor.app.research.NamedSites.match("go on wikipedia")?.name)
         assertEquals(ParsedCommand.Kind.SOURCE_DIRECTORY, CommandParser.parse("source directories").kind)
         assertEquals(ParsedCommand.Kind.SOURCE_DIRECTORY, CommandParser.parse("directory search").kind)
@@ -661,5 +661,68 @@ class CommandParserTest {
             emptyList()
         )
         assertTrue(!advice.spoken.contains("directories"))
+    }
+
+    @Test
+    fun watson084WikiYoutubeReturn() {
+        assertEquals("saladin", uk.pixelinteractor.app.research.WikipediaReader.extractTopic("go on wikipedia about saladin"))
+        assertEquals("roman pottery", uk.pixelinteractor.app.research.WikipediaReader.extractTopic("look up roman pottery on wikipedia"))
+        assertEquals("saladin", CommandParser.parse("go on wikipedia about saladin").argument)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("search wikipedia for saladin").kind)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("read about saladin on wikipedia").kind)
+        assertEquals(ParsedCommand.Kind.RETURN_ARTICLE, CommandParser.parse("back to the article").kind)
+        assertEquals(ParsedCommand.Kind.YOUTUBE_LECTURE, CommandParser.parse("find a lecture on youtube").kind)
+        assertEquals(ParsedCommand.Kind.READ_MORE, CommandParser.parse("read more").kind)
+
+        val article = uk.pixelinteractor.app.research.WikipediaReader.Article(
+            title = "Saladin",
+            url = "https://en.wikipedia.org/wiki/Saladin",
+            summary = "Saladin was a sultan.",
+            sections = listOf("Opening section about Saladin and his rise.", "Later section about the crusades and Jerusalem.")
+        )
+        uk.pixelinteractor.app.research.SessionHandoff.saveArticle(article, 1)
+        val handed = uk.pixelinteractor.app.research.SessionHandoff.markYoutubeHandoff()
+        assertEquals("Saladin", handed.title)
+        assertEquals(1, handed.index)
+        assertTrue(handed.returnSaved)
+        val restored = uk.pixelinteractor.app.research.SessionHandoff.restore()
+        assertEquals("Saladin", restored.title)
+        assertEquals(1, restored.index)
+        assertEquals("Later section about the crusades and Jerusalem.", restored.currentSection())
+        val encoded = uk.pixelinteractor.app.research.SessionHandoff.encode()
+        uk.pixelinteractor.app.research.SessionHandoff.load("")
+        uk.pixelinteractor.app.research.SessionHandoff.load(encoded)
+        assertEquals("Saladin", uk.pixelinteractor.app.research.SessionHandoff.current.title)
+        assertEquals(1, uk.pixelinteractor.app.research.SessionHandoff.current.index)
+
+        assertEquals(
+            "Saladin university lecture",
+            uk.pixelinteractor.app.research.SessionHandoff.youtubeQuery("")
+        )
+        assertEquals(
+            "roman pottery lecture",
+            uk.pixelinteractor.app.research.SessionHandoff.youtubeQuery("roman pottery lecture")
+        )
+
+        val parsed = uk.pixelinteractor.app.research.NanoActions.parse(
+            "[ACTION:YOUTUBE:Saladin university lecture] I will open a lecture next."
+        )
+        assertEquals("YOUTUBE", parsed?.action)
+        assertEquals("Saladin university lecture", parsed?.argument)
+        assertEquals("I will open a lecture next.", parsed?.spoken)
+        val wiki = uk.pixelinteractor.app.research.NanoActions.parse("[ACTION:WIKI:saladin] Looking that up.")
+        assertEquals("WIKI", wiki?.action)
+        assertEquals("saladin", wiki?.argument)
+        assertTrue(wiki?.spoken?.contains("ACTION") != true)
+        val back = uk.pixelinteractor.app.research.NanoActions.parse("[ACTION:RETURN_ARTICLE] Returning now.")
+        assertEquals("RETURN_ARTICLE", back?.action)
+        val more = uk.pixelinteractor.app.research.NanoActions.parse("[ACTION:READ_MORE] Here is the next part.")
+        assertEquals("READ_MORE", more?.action)
+        assertEquals(
+            listOf("Saladin", "Ayyubid dynasty"),
+            uk.pixelinteractor.app.research.WikipediaReader.parseOpenSearch(
+                """["saladin",["Saladin","Ayyubid dynasty"],["",""],["https://en.wikipedia.org/wiki/Saladin","https://en.wikipedia.org/wiki/Ayyubid_dynasty"]]"""
+            )
+        )
     }
 }

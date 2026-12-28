@@ -1,0 +1,163 @@
+package uk.pixelinteractor.app.research
+
+import org.json.JSONArray
+import org.json.JSONObject
+import uk.pixelinteractor.app.net.PageFetch
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
+object WikipediaReader {
+    const val USER_AGENT = "Watson/0.8.4 (Android; blind-accessible research companion)"
+    const val HOME = "https://en.wikipedia.org/wiki/Main_Page"
+
+    data class Article(
+        val title: String,
+        val url: String,
+        val summary: String,
+        val sections: List<String>
+    )
+
+    fun extractTopic(raw: String): String? {
+        val text = normalise(raw)
+        val patterns = listOf(
+            Regex("""^go on wikipedia about (.+)$"""),
+            Regex("""^go to wikipedia about (.+)$"""),
+            Regex("""^open wikipedia about (.+)$"""),
+            Regex("""^search wikipedia for (.+)$"""),
+            Regex("""^look up (.+) on wikipedia$"""),
+            Regex("""^read about (.+) on wikipedia$"""),
+            Regex("""^wikipedia about (.+)$"""),
+            Regex("""^find (.+) on wikipedia$""")
+        )
+        for (pattern in patterns) {
+            val match = pattern.find(text) ?: continue
+            val topic = match.groupValues[1].trim()
+            if (topic.isNotBlank()) return topic
+        }
+        return null
+    }
+
+    fun isHomeRequest(raw: String): Boolean {
+        val text = normalise(raw)
+        return text in setOf("go on wikipedia", "go to wikipedia", "open wikipedia", "wikipedia")
+    }
+
+    fun lookup(topic: String): Article? {
+        val title = openSearch(topic).firstOrNull() ?: topic.trim()
+        if (title.isBlank()) return null
+        val summaryJson = get("https://en.wikipedia.org/api/rest_v1/page/summary/${encodeTitle(title)}")
+        val summary = parseSummary(summaryJson)
+        val extractJson = get(
+            "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&titles=${encodeTitle(title)}"
+        )
+        val extract = parseExtract(extractJson).ifBlank { summary?.extract.orEmpty() }
+        val sections = sectionsFromExtract(extract)
+        val resolvedTitle = summary?.title ?: title
+        val url = summary?.url ?: "https://en.wikipedia.org/wiki/${encodeTitle(resolvedTitle)}"
+        val opening = openingSentences(summary?.extract?.ifBlank { extract } ?: extract)
+        if (opening.isBlank() && sections.isEmpty()) {
+            val page = PageFetch.get(url)
+            if (!page.ok) return null
+            val article = PageFetch.extractArticle(page.text, url)
+            val fallbackSections = sectionsFromExtract(article.text)
+            return Article(resolvedTitle, url, openingSentences(article.text), fallbackSections)
+        }
+        return Article(resolvedTitle, url, opening, sections.ifEmpty { listOf(opening) })
+    }
+
+    fun openSearch(topic: String): List<String> {
+        val encoded = URLEncoder.encode(topic, StandardCharsets.UTF_8)
+        return parseOpenSearch(get("https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=3&format=json"))
+    }
+
+    fun parseOpenSearch(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            val titles = array.optJSONArray(1) ?: return emptyList()
+            (0 until titles.length()).mapNotNull { titles.optString(it).takeIf { title -> title.isNotBlank() } }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    data class Summary(val title: String, val extract: String, val url: String)
+
+    fun parseSummary(raw: String): Summary? {
+        if (raw.isBlank()) return null
+        return try {
+            val json = JSONObject(raw)
+            val title = json.optString("title")
+            val extract = json.optString("extract")
+            val url = json.optJSONObject("content_urls")
+                ?.optJSONObject("desktop")
+                ?.optString("page")
+                .orEmpty()
+                .ifBlank { if (title.isBlank()) "" else "https://en.wikipedia.org/wiki/${encodeTitle(title)}" }
+            if (title.isBlank() && extract.isBlank()) null else Summary(title.ifBlank { "Wikipedia" }, extract, url)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun parseExtract(raw: String): String {
+        if (raw.isBlank()) return ""
+        return try {
+            val pages = JSONObject(raw).optJSONObject("query")?.optJSONObject("pages") ?: return ""
+            val keys = pages.keys()
+            if (!keys.hasNext()) return ""
+            pages.optJSONObject(keys.next())?.optString("extract").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun sectionsFromExtract(extract: String): List<String> {
+        if (extract.isBlank()) return emptyList()
+        val parts = extract.split(Regex("""\n{2,}""")).map { it.trim() }.filter { it.length > 40 }
+        if (parts.isNotEmpty()) return parts
+        return extract.split(Regex("""(?<=[.!?])\s+""")).map { it.trim() }.filter { it.length > 40 }
+            .chunked(3)
+            .map { it.joinToString(" ") }
+    }
+
+    fun openingSentences(text: String, count: Int = 3): String {
+        val sentences = text.split(Regex("""(?<=[.!?])\s+""")).map { it.trim() }.filter { it.isNotBlank() }
+        return sentences.take(count).joinToString(" ").ifBlank { text.take(400) }
+    }
+
+    private fun encodeTitle(title: String): String {
+        return URLEncoder.encode(title.trim().replace(" ", "_"), StandardCharsets.UTF_8).replace("+", "%20")
+    }
+
+    private fun normalise(raw: String): String {
+        return raw.lowercase()
+            .replace("'", "")
+            .replace("’", "")
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun get(url: String): String {
+        return try {
+            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12000
+                readTimeout = 12000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json,text/plain,*/*")
+                setRequestProperty("Accept-Language", "en-GB,en;q=0.8")
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            connection.disconnect()
+            if (code in 200..299) body else ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+}

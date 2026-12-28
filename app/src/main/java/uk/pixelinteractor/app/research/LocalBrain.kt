@@ -62,7 +62,11 @@ object LocalBrain {
         val nano = tryNanoDetailed(prompt)
         return if (!nano.text.isNullOrBlank()) {
             lastEngine = "gemini-nano"
-            NanoFallback.Outcome(ConversationRoute.spokenReply(nano.text, userText), "ok", true)
+            val action = NanoActions.parse(nano.text)
+            val spokenSource = action?.spoken?.ifBlank { nano.text } ?: nano.text
+            val spoken = ConversationRoute.spokenReply(spokenSource, userText)
+            val packed = if (action != null) "[ACTION:${action.action}${if (action.argument.isBlank()) "" else ":${action.argument}"}] $spoken" else spoken
+            NanoFallback.Outcome(packed, "ok", true)
         } else {
             lastEngine = "extractive"
             NanoFallback.Outcome(

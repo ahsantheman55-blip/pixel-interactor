@@ -98,6 +98,7 @@ object StoreCodec {
                 arr.put(JSONObject().put("title", it.title).put("url", it.url).put("note", it.note))
             }
         })
+        root.put("wikiHandoff", state.wikiHandoff)
         return root.toString()
     }
 
@@ -183,7 +184,8 @@ object StoreCodec {
             },
             pageLinks = root.optJSONArray("pageLinks").mapObjects {
                 LinkNote(it.optString("title"), it.optString("url"), it.optString("note"))
-            }
+            },
+            wikiHandoff = root.optString("wikiHandoff")
         )
     }
 
@@ -390,5 +392,6 @@ data class StoreState(
     val songList: List<String> = emptyList(),
     val filmList: List<String> = emptyList(),
     val internalLinks: List<LinkNote> = emptyList(),
-    val pageLinks: List<LinkNote> = emptyList()
+    val pageLinks: List<LinkNote> = emptyList(),
+    val wikiHandoff: String = ""
 )

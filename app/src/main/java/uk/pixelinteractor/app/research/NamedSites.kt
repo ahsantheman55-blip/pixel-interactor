@@ -32,6 +32,6 @@ object NamedSites {
         val prefixes = listOf("go on ", "go to ", "open ", "visit ", "take me to ", "take me on ")
         val rest = prefixes.firstOrNull { text.startsWith(it) }?.let { text.removePrefix(it).trim() } ?: return null
         if (rest.isBlank() || rest == "sleep" || rest.startsWith("home page")) return null
-        return sites.firstOrNull { rest == it.name || rest.startsWith("${it.name} ") }
+        return sites.firstOrNull { rest == it.name }
     }
 }

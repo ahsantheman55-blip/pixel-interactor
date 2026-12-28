@@ -149,6 +149,10 @@ data class ParsedCommand(
         NEW_CONVERSATION,
         OPEN_SITE,
         STOP_SPEAKING,
+        WIKI_LOOKUP,
+        YOUTUBE_LECTURE,
+        RETURN_ARTICLE,
+        READ_MORE,
         UNKNOWN
     }
 }
@@ -186,6 +190,26 @@ object CommandParser {
             if (rest.isNotBlank() && uk.pixelinteractor.app.research.ConversationRoute.isExplicitResearch(rest)) {
                 return ParsedCommand(ParsedCommand.Kind.RESEARCH, rest)
             }
+        }
+
+        uk.pixelinteractor.app.research.WikipediaReader.extractTopic(text)?.let {
+            return ParsedCommand(ParsedCommand.Kind.WIKI_LOOKUP, it)
+        }
+        if (uk.pixelinteractor.app.research.WikipediaReader.isHomeRequest(text)) {
+            return ParsedCommand(ParsedCommand.Kind.WIKI_LOOKUP, "")
+        }
+        if (text in setOf(
+                "back to the article", "back to wikipedia", "return to the article",
+                "resume the article", "go back to where we were"
+            )
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.RETURN_ARTICLE)
+        }
+        if (text in setOf("read more", "next section", "keep reading")) {
+            return ParsedCommand(ParsedCommand.Kind.READ_MORE)
+        }
+        youtubeLectureTopic(text)?.let {
+            return ParsedCommand(ParsedCommand.Kind.YOUTUBE_LECTURE, it)
         }
 
         when (text) {
@@ -622,5 +646,24 @@ object CommandParser {
         }
 
         return ParsedCommand(ParsedCommand.Kind.UNKNOWN, text)
+    }
+
+    private fun youtubeLectureTopic(text: String): String? {
+        val patterns = listOf(
+            Regex("""^find a lecture on youtube(?: about (.+))?$"""),
+            Regex("""^youtube lecture(?: about)?(?: this)?(?: (.+))?$"""),
+            Regex("""^hand off to youtube(?: for (.+))?$"""),
+            Regex("""^listen to a lecture on youtube(?: about (.+))?$"""),
+            Regex("""^go to youtube$"""),
+            Regex("""^youtube lecture about this$""")
+        )
+        for (pattern in patterns) {
+            val match = pattern.find(text) ?: continue
+            return match.groupValues.getOrNull(1).orEmpty().trim()
+        }
+        if (text == "youtube lecture about this" || text == "find a lecture on youtube" || text == "go to youtube") {
+            return ""
+        }
+        return null
     }
 }
