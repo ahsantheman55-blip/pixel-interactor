@@ -36,6 +36,7 @@ class HoldToTalkMachine(
     private var readyCued: Boolean = false
     private var sent: Boolean = false
     private var speechStarted: Boolean = false
+    private var speechEnded: Boolean = false
     private var lastSpeechAt: Long = 0
     private var lastPartial: String = ""
     private val segments = mutableListOf<String>()
@@ -80,11 +81,18 @@ class HoldToTalkMachine(
     }
 
     fun onBeginningOfSpeech(now: Long) {
+        speechEnded = false
         noteSpeech(now)
     }
 
     fun onEndOfSpeech(now: Long) {
+        speechEnded = true
         noteSpeech(now)
+    }
+
+    fun onRms(now: Long, rmsdB: Float) {
+        if (!listeningOpen() || !speechStarted || speechEnded) return
+        if (rmsdB >= 1.5f) lastSpeechAt = now
     }
 
     fun onPartial(text: String, now: Long) {
@@ -100,12 +108,17 @@ class HoldToTalkMachine(
     fun onFinal(text: String, now: Long): List<Effect> {
         if (sent) return emptyList()
         val piece = text.trim().ifBlank { partial }
-        if (piece.isNotBlank()) {
+        if (piece.isNotBlank() && segments.lastOrNull() != piece) {
             segments += piece
             partial = ""
             noteSpeech(now)
+        } else {
+            partial = ""
         }
         inFlight = false
+        lastPartial = ""
+        partial = ""
+        speechEnded = false
         return when {
             waiting() -> deliverOrNothing()
             listeningOpen() -> continueOrEnd(now)
@@ -122,6 +135,9 @@ class HoldToTalkMachine(
                 noteSpeech(now)
             }
             inFlight = false
+            lastPartial = ""
+            partial = ""
+            speechEnded = false
             if (!speechStarted && error != null && !silence) {
                 return failTurn(error)
             }
@@ -173,12 +189,20 @@ class HoldToTalkMachine(
         if (restarts < maxRestarts) {
             restarts += 1
             inFlight = true
+            lastPartial = ""
+            partial = ""
+            speechEnded = false
             return listOf(Effect.RestartSegment)
         }
         return emptyList()
     }
 
     private fun endOpenTurn(): List<Effect> {
+        if (inFlight && partial.isBlank() && speechStarted) {
+            phase = if (toggleMode) Phase.TOGGLE_WAITING else Phase.WAITING_FINAL
+            held = false
+            return listOf(Effect.StopListening)
+        }
         val effects = mutableListOf<Effect>()
         if (inFlight) effects += Effect.StopListening
         effects += deliverOrNothing()
@@ -198,9 +222,9 @@ class HoldToTalkMachine(
         held = false
         val effects = mutableListOf<Effect>(Effect.ReleaseCue)
         if (!force && !toggleMode && duration < minHoldMs) {
-            effects += Effect.Cancel
-            resetTurn()
-            phase = Phase.IDLE
+            toggleMode = true
+            held = true
+            phase = Phase.TOGGLE_LISTENING
             return effects
         }
         if (!inFlight) {
@@ -256,6 +280,7 @@ class HoldToTalkMachine(
         toggleMode = false
         held = false
         speechStarted = false
+        speechEnded = false
         lastSpeechAt = 0
         turnStartedAt = 0
     }

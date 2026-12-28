@@ -21,11 +21,11 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="12dp"
-        android:layout_weight="1"
-        android:contentDescription="Hold to talk. Double tap and hold while speaking, then release."
+        android:layout_weight="0.35"
+        android:contentDescription="Talk to Watson. Double tap, then speak. Double tap again or pause three seconds to send."
         android:importantForAccessibility="yes"
-        android:minHeight="240dp"
-        android:text="Hold to talk"
+        android:minHeight="120dp"
+        android:text="Talk to Watson"
         android:textSize="32sp"
         android:textStyle="bold" />
 
@@ -49,6 +49,39 @@
         android:minHeight="56dp"
         android:text="Use Google voice sheet"
         android:textSize="18sp" />
+
+    <EditText
+        android:id="@+id/typedCommand"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Typed command"
+        android:hint="Type a command"
+        android:importantForAccessibility="yes"
+        android:minHeight="56dp"
+        android:textColor="#FFF4F1E8"
+        android:textColorHint="#FFD5D0C4"
+        android:textSize="18sp" />
+
+    <Button
+        android:id="@+id/runCommand"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Run typed command"
+        android:minHeight="56dp"
+        android:text="Run"
+        android:textSize="18sp" />
+
+    <WebView
+        android:id="@+id/pageWeb"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="0.65"
+        android:contentDescription="Watson page"
+        android:importantForAccessibility="yes"
+        android:visibility="gone" />
 
     <ScrollView
         android:layout_width="match_parent"
@@ -149,14 +182,6 @@
                 android:text="@string/open_accessibility"
                 android:textSize="18sp" />
 
-            <WebView
-                android:id="@+id/aiWeb"
-                android:layout_width="match_parent"
-                android:layout_height="520dp"
-                android:layout_marginTop="16dp"
-                android:contentDescription="Watson embedded browser"
-                android:importantForAccessibility="yes"
-                android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

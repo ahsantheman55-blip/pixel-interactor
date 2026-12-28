@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Watson 0.8.9</string>
-    <string name="accessibility_label">Watson 0.8.9</string>
+    <string name="app_name">Watson 0.9.0</string>
+    <string name="accessibility_label">Watson 0.9.0</string>
     <string name="accessibility_description">Watson is a voice navigator, not a screen reader. It can open the recent apps overview, go back, go home, swipe home pages, tap labelled controls that another app exposes, fill non-secret form fields, type dictated text, jump acrobatically while TalkBack reads, and take a screenshot for app-trouble help. It never switches TalkBack off. Turn this service on yourself if you want those actions.</string>
-    <string name="status_ready">Watson is ready. Hold to talk.</string>
+    <string name="status_ready">Watson is ready. Talk to Watson.</string>
     <string name="launch_gemini">Launch Gemini</string>
     <string name="launch_chatgpt">Launch ChatGPT</string>
     <string name="open_accessibility">Open accessibility settings</string>

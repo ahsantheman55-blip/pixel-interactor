@@ -15,7 +15,6 @@ class HoldToTalkButton @JvmOverloads constructor(
     var onToggle: (() -> Unit)? = null
 
     private var touching = false
-    private var ignoreNextClick = false
 
     init {
         isClickable = true
@@ -23,14 +22,13 @@ class HoldToTalkButton @JvmOverloads constructor(
         isFocusable = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription = LABEL
-        text = "Hold to talk"
+        text = "Talk to Watson"
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 touching = true
-                ignoreNextClick = true
                 parent?.requestDisallowInterceptTouchEvent(true)
                 onHoldStart?.invoke()
                 return true
@@ -48,12 +46,13 @@ class HoldToTalkButton @JvmOverloads constructor(
     }
 
     override fun performClick(): Boolean {
-        if (ignoreNextClick) {
-            ignoreNextClick = false
-            return true
-        }
         onToggle?.invoke()
         return super.performClick()
+    }
+
+    override fun performLongClick(): Boolean {
+        onToggle?.invoke()
+        return true
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -65,18 +64,18 @@ class HoldToTalkButton @JvmOverloads constructor(
         info.addAction(
             AccessibilityNodeInfo.AccessibilityAction(
                 AccessibilityNodeInfo.ACTION_CLICK,
-                "Start or finish hold to talk"
+                "Start or finish talking to Watson"
             )
         )
         info.addAction(
             AccessibilityNodeInfo.AccessibilityAction(
                 AccessibilityNodeInfo.ACTION_LONG_CLICK,
-                "Hold to talk"
+                "Start or finish talking to Watson"
             )
         )
     }
 
     companion object {
-        const val LABEL = "Hold to talk. Double tap and hold while speaking, then release."
+        const val LABEL = "Talk to Watson. Double tap, then speak. Double tap again or pause three seconds to send."
     }
 }

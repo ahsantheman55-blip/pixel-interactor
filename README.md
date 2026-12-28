@@ -1,10 +1,10 @@
-# Watson 0.8.9
+# Watson 0.9.0
 
 Watson is the voice navigator for your Pixel. It is not a screen reader. The full screen reader is a future request and is not in this app.
 
 Application id: `com.ahsan.watson087`  
-Version: `0.8.9`  
-Debug APK: `watson-0.8.9-standalone.apk`
+Version: `0.9.0`  
+Debug APK: `watson-0.9.0-standalone.apk`
 
 This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots, and the accessibility actions need a check on the Pixel.
 
@@ -45,7 +45,7 @@ This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots,
 
 ## How to install
 
-1. Copy `watson-0.8.9-standalone.apk` to the phone.
+1. Copy `watson-0.9.0-standalone.apk` to the phone.
 2. Open the file. Allow install from this source if Android asks. This installs beside the older Watson, because the package is `com.ahsan.watson087`.
 3. Open Watson. Allow the microphone, and notifications if Android asks.
 4. For app switcher, page mapping, form filling, acrobat jumps, screenshots, home-page swipes, and 5 percent jumps: Settings, Accessibility, Watson navigator. Turn it on yourself.

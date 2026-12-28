@@ -28,6 +28,8 @@ class MainActivity : AppCompatActivity() {
     private var aiPane: AiWebPane? = null
     private var holdSession: uk.pixelinteractor.app.speech.HoldToTalkSession? = null
     private var holdListening = false
+    private var talk: uk.pixelinteractor.app.talk.TalkController? = null
+    private var pageDriver: uk.pixelinteractor.app.talk.PageDriver? = null
     private val voiceSheet = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         when {
             result.resultCode == RESULT_CANCELED -> speakListenFailure("cancelled")
@@ -35,7 +37,7 @@ class MainActivity : AppCompatActivity() {
             else -> {
                 val heard = uk.pixelinteractor.app.speech.VoiceSheet.firstResult(result.data)
                 if (heard.isBlank()) speakListenFailure("no-match")
-                else WatsonSession.navigator.onHeard(heard)
+                else talk?.hear(heard)
             }
         }
     }
@@ -48,9 +50,13 @@ class MainActivity : AppCompatActivity() {
         shortlistHeading = findViewById(R.id.shortlistHeading)
         grokKey = findViewById(R.id.grokKey)
         WatsonSession.ensure(this)
-        bindAiPane()
+        bindTalk()
         bindHoldToTalk()
         findViewById<Button>(R.id.googleVoiceSheet).setOnClickListener { startGoogleVoiceSheet() }
+        findViewById<Button>(R.id.runCommand).setOnClickListener {
+            val typed = findViewById<EditText>(R.id.typedCommand).text?.toString().orEmpty()
+            talk?.hear(typed)
+        }
         WatsonSession.requestListenPermission = { runOnUiThread { requestMicThenListen() } }
         WatsonSession.launchVoiceSheet = { runOnUiThread { openVoiceSheet() } }
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
@@ -113,12 +119,13 @@ class MainActivity : AppCompatActivity() {
         WatsonSession.ensure(this)
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
-        bindAiPane()
-        if (WatsonSession.navigator.awake && hasMic()) {
+        if (hasMic()) {
             applyAwake(true)
             if (!greeted && hasMic()) {
                 greeted = true
-                WatsonSession.navigator.greet()
+                val ready = "Watson is ready. Talk to Watson, then speak."
+                setStatus(ready)
+                WatsonSession.tts.speak(ready)
             }
             WatsonAccessibilityService.instance?.onEditableFocused = { _, password ->
                 if (!password && WatsonSession.navigator.awake) {
@@ -157,7 +164,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindAiPane() {
-        val aiWeb = findViewById<android.webkit.WebView>(R.id.aiWeb) ?: return
+        val aiWeb = findViewById<android.webkit.WebView>(R.id.pageWeb) ?: return
         val pane = aiPane ?: AiWebPane(
             webView = aiWeb,
             onReady = { _ ->
@@ -236,6 +243,28 @@ class MainActivity : AppCompatActivity() {
         // Leave TalkBack's accessibility volume alone. Watson speaks on the media stream.
     }
 
+    private fun bindTalk() {
+        val web = findViewById<android.webkit.WebView>(R.id.pageWeb)
+        lateinit var controller: uk.pixelinteractor.app.talk.TalkController
+        val driver = uk.pixelinteractor.app.talk.PageDriver(web) { snap ->
+            runOnUiThread { controller.onPage(snap) }
+        }
+        driver.prepare()
+        pageDriver = driver
+        controller = uk.pixelinteractor.app.talk.TalkController(
+            context = this,
+            driver = driver,
+            notes = uk.pixelinteractor.app.talk.TalkNotes(java.io.File(filesDir, "watson_notes.txt")),
+            rules = uk.pixelinteractor.app.research.RuleBook(java.io.File(filesDir, "watson_rules.json")),
+            speak = { text ->
+                setStatus(text)
+                WatsonSession.speak(this, text)
+            },
+            background = { block -> Thread(block).start() }
+        )
+        talk = controller
+    }
+
     private fun bindHoldToTalk() {
         val button = findViewById<uk.pixelinteractor.app.speech.HoldToTalkButton>(R.id.listenButton)
         holdSession = uk.pixelinteractor.app.speech.HoldToTalkSession(this) { effect ->
@@ -290,7 +319,7 @@ class MainActivity : AppCompatActivity() {
             is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send -> {
                 holdListening = false
                 setStatus("Heard")
-                WatsonSession.navigator.onHeard(effect.text)
+                talk?.hear(effect.text)
             }
             is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Speak -> {
                 holdListening = false
@@ -359,7 +388,7 @@ class MainActivity : AppCompatActivity() {
         if (hasMic() && WatsonSession.navigator.awake) {
             applyAwake(true)
             greeted = true
-            WatsonSession.navigator.greet()
+            WatsonSession.tts.speak("Watson is ready. Talk to Watson, then speak.")
         } else {
             speakListenFailure("permission")
         }

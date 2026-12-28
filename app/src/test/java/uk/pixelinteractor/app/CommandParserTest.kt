@@ -1079,9 +1079,9 @@ class CommandParserTest {
 
         val shortTap = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 280)
         shortTap.onPress(0)
-        val ignored = shortTap.onRelease(50)
-        assertTrue(ignored.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Cancel))
-        assertTrue(ignored.none { it is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send })
+        val kept = shortTap.onRelease(50)
+        assertTrue(kept.none { it == uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Cancel })
+        assertEquals(uk.pixelinteractor.app.speech.HoldToTalkMachine.Phase.TOGGLE_LISTENING, shortTap.phase)
 
         val toggle = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 280)
         assertTrue(toggle.onToggle(0).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StartRecognizer))
@@ -1100,20 +1100,25 @@ class CommandParserTest {
         val earlyEnd = silence.onFinal("hello there", 200)
         assertTrue(earlyEnd.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.RestartSegment))
         assertTrue(silence.onTick(3199).isEmpty())
-        val silenceEnd = silence.onTick(3200)
+        val silenceWait = silence.onTick(3200)
+        assertTrue(silenceWait.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        assertTrue(silenceWait.none { it is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send })
+        val silenceEnd = silence.onFinal("hello there", 3300)
         assertEquals(
             "hello there",
             silenceEnd.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
         )
-        assertTrue(silence.onRelease(3300).isEmpty())
-        assertTrue(silence.onFinal("should ignore", 3400).isEmpty())
+        assertTrue(silence.onRelease(3400).isEmpty())
+        assertTrue(silence.onFinal("should ignore", 3500).isEmpty())
 
         val toggleSilence = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200)
         toggleSilence.onToggle(0)
         toggleSilence.onPartial("toggle pause", 50)
         assertTrue(toggleSilence.onSegmentEnded(100, silence = true).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.RestartSegment))
         assertTrue(toggleSilence.onTick(3099).isEmpty())
-        val toggleSilenceEnd = toggleSilence.onTick(3100)
+        val toggleSilenceWait = toggleSilence.onTick(3100)
+        assertTrue(toggleSilenceWait.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        val toggleSilenceEnd = toggleSilence.onFinal("toggle pause", 3200)
         assertEquals(
             "toggle pause",
             toggleSilenceEnd.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
@@ -1134,9 +1139,72 @@ class CommandParserTest {
         assertEquals(uk.pixelinteractor.app.speech.HoldToTalkMachine.Phase.IDLE, paused.phase)
 
         assertEquals(
-            "Hold to talk. Double tap and hold while speaking, then release.",
+            "Talk to Watson. Double tap, then speak. Double tap again or pause three seconds to send.",
             uk.pixelinteractor.app.speech.HoldToTalkButton.LABEL
         )
         assertTrue(!uk.pixelinteractor.app.speech.SpeechListenPolicy.AUTO_LISTEN)
+    }
+
+    @Test
+    fun watson090TalkCommands() {
+        fun kind(raw: String) = uk.pixelinteractor.app.talk.TalkCommands.parse(raw).kind
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("go to bbc"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("open guardian"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("visit wikipedia"))
+        assertTrue(uk.pixelinteractor.app.talk.TalkCommands.looksLikeDomain("bbc dot co dot uk"))
+        assertEquals("bbc.co.uk", uk.pixelinteractor.app.talk.TalkCommands.spokenAddress("bbc dot co dot uk"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.WEB_SEARCH, kind("search the web for saladin"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.BACK, kind("go back"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.FORWARD, kind("go forward"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RELOAD, kind("reload"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.NEXT, kind("more"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PREVIOUS, kind("previous"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.AGAIN, kind("again"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.HEADINGS, kind("headings"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.LINKS, kind("links"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLICK, kind("click continue"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLICK, kind("follow user guide"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.FORM, kind("what's on the form"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.TYPE_INTO, kind("type hello into email"))
+        assertEquals("hello", uk.pixelinteractor.app.talk.TalkCommands.parse("type hello into email").argument)
+        assertEquals("email", uk.pixelinteractor.app.talk.TalkCommands.parse("type hello into email").target)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.TYPE, kind("type hello"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SELECT_FROM, kind("select blue from colour"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.TICK, kind("tick newsletter"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.UNTICK, kind("untick newsletter"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLEAR, kind("clear email"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PAGE_SEARCH, kind("search this page for ships"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SUBMIT, kind("submit"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SET_SLIDER, kind("set volume slider to 50 percent"))
+        assertEquals(50, uk.pixelinteractor.app.talk.TalkCommands.parse("set volume slider to 50 percent").number)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.INCREASE, kind("increase volume"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PAGE_VOLUME_UP, kind("page volume up"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PLAY, kind("play"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.VOLUME_UP, kind("volume up"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SET_VOLUME, kind("set volume to 4"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SAVE_THIS, kind("save this"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SAVE_PAGE, kind("save this page"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.REMEMBER, kind("remember that the meeting is Tuesday"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.READ_NOTES, kind("read my notes"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.DELETE_NOTE, kind("delete my last note"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("2"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH, kind("deep military strategy"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH, kind("World War 2"))
+        val filtered = uk.pixelinteractor.app.research.CurationEngine.parse(
+            "deep military strategy must include strategy must not include game"
+        )
+        assertEquals(listOf("strategy"), filtered.mustInclude)
+        assertEquals(listOf("game"), filtered.mustExclude)
+
+        val notesFile = java.io.File.createTempFile("watson_notes", ".txt")
+        notesFile.deleteOnExit()
+        val notes = uk.pixelinteractor.app.talk.TalkNotes(notesFile)
+        notes.add("BBC", "https://www.bbc.co.uk", "Opening passage")
+        notes.add("Note", "", "remember this")
+        assertTrue(notes.readAloud().contains("Opening passage"))
+        assertTrue(notes.deleteLast())
+        assertTrue(!notes.readAloud().contains("remember this"))
+        val reloaded = uk.pixelinteractor.app.talk.TalkNotes(notesFile)
+        assertTrue(reloaded.readAloud().contains("BBC"))
     }
 }

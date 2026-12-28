@@ -17,7 +17,18 @@ class HoldToTalkSession(
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
-    private val timeoutRunnable = Runnable { dispatch(machine.onTimeout()) }
+    private var restartRetried = false
+    private val timeoutRunnable = Runnable {
+        dispatch(machine.onTimeout())
+        destroyRecognizer()
+    }
+    private val restartRunnable = Runnable {
+        if (machine.phase == HoldToTalkMachine.Phase.HOLDING ||
+            machine.phase == HoldToTalkMachine.Phase.TOGGLE_LISTENING
+        ) {
+            startRecognizer(isRestart = true)
+        }
+    }
     private val tickRunnable = object : Runnable {
         override fun run() {
             dispatch(machine.onTick(now()))
@@ -49,7 +60,10 @@ class HoldToTalkSession(
                     startRecognizer()
                     startTicks()
                 }
-                HoldToTalkMachine.Effect.RestartSegment -> startRecognizer()
+                HoldToTalkMachine.Effect.RestartSegment -> {
+                    main.removeCallbacks(restartRunnable)
+                    main.postDelayed(restartRunnable, 150)
+                }
                 HoldToTalkMachine.Effect.StopListening -> {
                     stopTicks()
                     try {
@@ -61,13 +75,17 @@ class HoldToTalkSession(
                 }
                 HoldToTalkMachine.Effect.Cancel -> {
                     stopTimers()
+                    main.removeCallbacks(restartRunnable)
                     try {
                         recognizer?.cancel()
                     } catch (_: Exception) {
                     }
+                    destroyRecognizer()
                 }
                 is HoldToTalkMachine.Effect.Send, is HoldToTalkMachine.Effect.Speak -> {
                     stopTimers()
+                    main.removeCallbacks(restartRunnable)
+                    destroyRecognizer()
                     onEffect(effect)
                 }
                 else -> onEffect(effect)
@@ -75,7 +93,7 @@ class HoldToTalkSession(
         }
     }
 
-    private fun startRecognizer() {
+    private fun startRecognizer(isRestart: Boolean = false) {
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             dispatch(machine.onSegmentEnded(now(), error = -1, silence = false))
             onEffect(HoldToTalkMachine.Effect.Speak(SpeechListenPolicy.failureMessage("no-recognizer")))
@@ -86,6 +104,7 @@ class HoldToTalkSession(
                 it.setRecognitionListener(this)
             }
         }
+        if (!isRestart) restartRetried = false
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
@@ -100,9 +119,20 @@ class HoldToTalkSession(
         try {
             recognizer?.startListening(intent)
         } catch (_: Exception) {
-            destroyRecognizer()
-            dispatch(machine.onSegmentEnded(now(), error = SpeechRecognizer.ERROR_CLIENT, silence = false))
+            retryOrDeliver(SpeechRecognizer.ERROR_CLIENT)
         }
+    }
+
+    private fun retryOrDeliver(error: Int) {
+        if (!restartRetried &&
+            (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT)
+        ) {
+            restartRetried = true
+            destroyRecognizer()
+            startRecognizer(isRestart = true)
+            return
+        }
+        dispatch(machine.onSegmentEnded(now(), error = error, silence = false))
     }
 
     private fun startTicks() {
@@ -117,6 +147,7 @@ class HoldToTalkSession(
     private fun stopTimers() {
         stopTicks()
         main.removeCallbacks(timeoutRunnable)
+        main.removeCallbacks(restartRunnable)
     }
 
     private fun destroyRecognizer() {
@@ -137,7 +168,9 @@ class HoldToTalkSession(
         machine.onBeginningOfSpeech(now())
     }
 
-    override fun onRmsChanged(rmsdB: Float) {}
+    override fun onRmsChanged(rmsdB: Float) {
+        machine.onRms(now(), rmsdB)
+    }
     override fun onBufferReceived(buffer: ByteArray?) {}
 
     override fun onEndOfSpeech() {
@@ -145,6 +178,10 @@ class HoldToTalkSession(
     }
 
     override fun onError(error: Int) {
+        if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
+            retryOrDeliver(error)
+            return
+        }
         val silence = SpeechErrors.isSilence(error)
         dispatch(machine.onSegmentEnded(now(), error = error, silence = silence))
     }

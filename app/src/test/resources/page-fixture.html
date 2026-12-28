@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head><title>Fixture page</title></head>
+<body>
+  <main>
+    <h1>Welcome</h1>
+    <p>This is the main article text for Watson.</p>
+    <h2>History</h2>
+    <p>More history text.</p>
+    <a href="https://example.org/guide">User guide</a>
+    <button id="go">Continue</button>
+    <form>
+      <label for="q">Search</label>
+      <input id="q" name="q" type="search" />
+      <label for="email">Email</label>
+      <input id="email" name="email" type="text" />
+      <label><input id="news" type="checkbox" /> Newsletter</label>
+      <label for="colour">Colour</label>
+      <select id="colour" name="colour">
+        <option>Red</option>
+        <option>Blue</option>
+      </select>
+      <label for="vol">Volume</label>
+      <input id="vol" type="range" min="0" max="100" value="20" />
+      <button type="submit">Send</button>
+    </form>
+    <audio id="clip"></audio>
+  </main>
+  <script>
+    window.__watson = {};
+  </script>
+</body>
+</html>
