@@ -9,7 +9,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 object WikipediaReader {
-    const val USER_AGENT = "Watson/0.8.5 (Android; blind-accessible research companion)"
+    const val USER_AGENT = "Watson/0.8.6 (Android; blind-accessible research companion)"
     const val HOME = "https://en.wikipedia.org/wiki/Main_Page"
 
     data class Article(
@@ -23,13 +23,43 @@ object WikipediaReader {
 
     fun searchCandidates(topic: String): List<Candidate> {
         val encoded = URLEncoder.encode(topic, StandardCharsets.UTF_8)
-        val raw = get("https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=15&format=json")
+        val raw = get("https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=30&format=json")
         return parseSearch(raw)
             .filter { candidate ->
                 val hay = "${candidate.title} ${candidate.snippet}".lowercase()
                 !hay.contains("disambiguation") && candidate.snippet.length >= 40
             }
-            .take(10)
+            .take(30)
+    }
+
+    fun externalLinks(title: String): List<Candidate> {
+        val encoded = URLEncoder.encode(title, StandardCharsets.UTF_8)
+        val raw = get("https://en.wikipedia.org/w/api.php?action=query&prop=extlinks&ellimit=50&format=json&titles=$encoded")
+        return parseExternalLinks(raw)
+    }
+
+    fun parseExternalLinks(raw: String): List<Candidate> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val pages = JSONObject(raw).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
+            val keys = pages.keys()
+            val links = mutableListOf<Candidate>()
+            while (keys.hasNext()) {
+                val page = pages.optJSONObject(keys.next()) ?: continue
+                val array = page.optJSONArray("extlinks") ?: continue
+                for (i in 0 until array.length()) {
+                    val url = array.optJSONObject(i)?.optString("*").orEmpty()
+                        .ifBlank { array.optJSONObject(i)?.optString("url").orEmpty() }
+                    if (url.startsWith("http") && !url.contains("wikipedia.org") && !url.contains("wikimedia.org")) {
+                        val host = RuleBook.hostOf(url)
+                        links += Candidate(host.ifBlank { url }, url, url)
+                    }
+                }
+            }
+            links.distinctBy { it.url }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     fun parseSearch(raw: String): List<Candidate> {

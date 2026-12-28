@@ -30,7 +30,7 @@ object YoutubeSearch {
         val page = PageFetch.get(YouTubeLinks.searchUrl(query))
         if (!page.ok && page.text.isBlank()) return emptyList()
         if (looksBlocked(page.text)) return emptyList()
-        return filterJunk(parse(page.text), query).take(10)
+        return filterJunk(parse(page.text), query).take(40)
     }
 
     fun looksBlocked(html: String): Boolean {
@@ -59,7 +59,7 @@ object YoutubeSearch {
             val duration = extractField(window, "lengthText")
             val views = extractField(window, "viewCountText")
             hits += Hit(id, title, channel, duration, views)
-            if (hits.size >= 20) break
+            if (hits.size >= 40) break
         }
         if (hits.isEmpty()) {
             renderer.findAll(html).forEach { match ->

@@ -700,4 +700,89 @@ class CommandParserTest {
         assertTrue(uk.pixelinteractor.app.speech.SpeechErrors.shouldPromptRetry(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
         assertTrue(uk.pixelinteractor.app.speech.SpeechErrors.shouldPromptRetry(android.speech.SpeechRecognizer.ERROR_NETWORK))
     }
+
+    @Test
+    fun watson086CurationWebAndPlaylists() {
+        val inline = uk.pixelinteractor.app.research.CurationEngine.parse(
+            "Bach six cello suites, must include Pablo Casals, high quality"
+        )
+        assertTrue(inline.query.contains("Bach six cello suites"))
+        assertEquals(listOf("Pablo Casals"), inline.mustInclude)
+        assertTrue(inline.highQuality)
+        val follow = uk.pixelinteractor.app.research.CurationEngine.followUp("only keep ones with lecture")
+        assertEquals(listOf("lecture"), follow?.mustInclude)
+        val skip = uk.pixelinteractor.app.research.CurationEngine.followUp("skip shorts")
+        assertEquals(listOf("shorts"), skip?.mustExclude)
+
+        val rulesFile = java.io.File.createTempFile("watson_rules", ".json")
+        rulesFile.deleteOnExit()
+        val rules = uk.pixelinteractor.app.research.RuleBook(rulesFile)
+        rules.trust("example.org")
+        rules.avoid("junk.example")
+        val reloaded = uk.pixelinteractor.app.research.RuleBook(rulesFile)
+        assertTrue(reloaded.isTrusted("https://example.org/help"))
+        assertTrue(reloaded.isAvoided("https://junk.example/x"))
+        assertTrue(reloaded.isTrusted("https://support.google.com/pixel"))
+
+        val items = listOf(
+            uk.pixelinteractor.app.research.CurationEngine.Item("Bach cello suites Pablo Casals remastered", "complete HD", "https://youtube.com/watch?v=aaaaaaaaaaa", "Casals", "1:20:00", "youtube"),
+            uk.pixelinteractor.app.research.CurationEngine.Item("Bach MIDI phone clip #shorts", "rough", "https://youtube.com/watch?v=bbbbbbbbbbb", "Phone", "0:20", "youtube"),
+            uk.pixelinteractor.app.research.CurationEngine.Item("Unrelated lecture", "university", "https://youtube.com/watch?v=ccccccccccc", "Uni", "45:00", "youtube")
+        )
+        val quality = uk.pixelinteractor.app.research.CurationEngine.apply(
+            items,
+            uk.pixelinteractor.app.research.CurationEngine.Filters("Bach", highQuality = true),
+            rules
+        )
+        assertEquals("Bach cello suites Pablo Casals remastered", quality.items.first().title)
+        val none = uk.pixelinteractor.app.research.CurationEngine.apply(
+            items,
+            uk.pixelinteractor.app.research.CurationEngine.Filters("Bach", mustInclude = listOf("zzzz-no-match")),
+            rules
+        )
+        assertTrue(none.items.isEmpty())
+        assertTrue(none.spokenEmpty.contains("None of the results matched"))
+        assertTrue(none.spokenEmpty.contains("loosen filter"))
+
+        val links = uk.pixelinteractor.app.research.WikipediaReader.parseExternalLinks(
+            """{"query":{"pages":{"1":{"extlinks":[{"*":"https://www.britannica.com/biography/Saladin"},{"*":"https://en.wikipedia.org/wiki/Saladin"},{"*":"https://bbc.co.uk/history"}]}}}}"""
+        )
+        assertEquals(2, links.size)
+        assertTrue(links.none { it.url.contains("wikipedia.org") })
+        assertEquals("britannica.com", links.first().title)
+
+        assertEquals("TalkBack Pixel help", uk.pixelinteractor.app.research.WebSearch.queryFrom("web search for TalkBack Pixel help"))
+        assertEquals("Android help", uk.pixelinteractor.app.research.WebSearch.queryFrom("search the web for Android help"))
+        val webItems = listOf(
+            uk.pixelinteractor.app.research.CurationEngine.Item("Random blog", "tips", "https://random.example/help", source = "web"),
+            uk.pixelinteractor.app.research.CurationEngine.Item("Pixel TalkBack help", "official", "https://support.google.com/pixel/answer/help", source = "web")
+        )
+        val ranked = uk.pixelinteractor.app.research.CurationEngine.apply(
+            webItems,
+            uk.pixelinteractor.app.research.CurationEngine.Filters("TalkBack"),
+            reloaded
+        )
+        assertEquals("https://support.google.com/pixel/answer/help", ranked.items.first().url)
+
+        val playlistFile = java.io.File.createTempFile("watson_playlists", ".json")
+        playlistFile.deleteOnExit()
+        val store = uk.pixelinteractor.app.research.PlaylistStore(playlistFile)
+        val added = store.add(
+            "December",
+            uk.pixelinteractor.app.research.PlaylistStore.Item("Casals Bach", "https://www.youtube.com/watch?v=aaaaaaaaaaa", "youtube")
+        )
+        assertTrue(added.second)
+        assertEquals(1, added.first.items.size)
+        val again = store.add(
+            "december",
+            uk.pixelinteractor.app.research.PlaylistStore.Item("Second", "https://www.youtube.com/watch?v=bbbbbbbbbbb", "youtube")
+        )
+        assertTrue(!again.second)
+        assertEquals(2, again.first.items.size)
+        assertTrue(store.listSpoken().contains("December"))
+        assertEquals(2, store.find("December")?.items?.size)
+        val created = store.create("January")
+        assertTrue(created.second)
+        assertTrue(!store.create("january").second)
+    }
 }

@@ -15,7 +15,7 @@ object PageFetch {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Watson/0.7 (Android; voice navigator)")
+                setRequestProperty("User-Agent", "Watson/0.8.6 (Android; blind-accessible research companion)")
                 setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 setRequestProperty("Accept-Language", "en-GB,en;q=0.8")
             }
