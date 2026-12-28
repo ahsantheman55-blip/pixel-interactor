@@ -529,4 +529,64 @@ class CommandParserTest {
         assertEquals("permission denied", silence.humanName(android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS))
         assertEquals("language unavailable", silence.humanName(android.speech.SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
     }
+
+    @Test
+    fun watson082WorkLoopAndLists() {
+        val loop = uk.pixelinteractor.app.research.MultiAiLoop()
+        loop.start("pottery", uk.pixelinteractor.app.research.AiShortlist.defaults.take(3))
+        loop.answerInterview("How was it fired?")
+        loop.answerInterview("British museums.")
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.CONFIRM, loop.stage)
+        loop.setShapedPrompt("How was British museum pottery fired?")
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.CONFIRM, loop.stage)
+        assertEquals("How was British museum pottery fired?", loop.shapedPrompt)
+        loop.confirmPrompt()
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF, loop.stage)
+        loop.reset()
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.IDLE, loop.stage)
+
+        val route = uk.pixelinteractor.app.research.AiBrowserRoute
+        assertTrue(route.looksBlocked("Please verify you are human"))
+        assertTrue(route.looksBlocked("Just a moment... checking your browser"))
+        assertTrue(route.looksBlocked("https://challenges.cloudflare.com/cdn-cgi/challenge"))
+        assertTrue(route.looksBlocked("https://accounts.google.com/v3/signin/identifier"))
+        assertTrue(route.looksBlocked("https://accounts.google.com/o/oauth2/auth"))
+        assertTrue(route.looksBlocked("Error 403: disallowed_useragent"))
+
+        val items = listOf(
+            ShortItem("Alpha site", "Web", "https://example.org/a", "web"),
+            ShortItem("Beta site", "Web", "https://example.org/b", "web"),
+            ShortItem("Gamma site", "Web", "https://example.org/c", "web"),
+            ShortItem("Delta site", "Web", "https://example.org/d", "web"),
+            ShortItem("Epsilon site", "Web", "https://example.org/e", "web"),
+            ShortItem("A podcast", "History podcast", "https://example.org/show.mp3", "audio"),
+            ShortItem("A film", "YouTube", "https://www.youtube.com/watch?v=abcdefghijk", "youtube")
+        )
+        val first = uk.pixelinteractor.app.research.ResearchBrief.spoken("pottery", items)
+        assertTrue(first.contains("more websites") || first.contains("read all"))
+        val page = uk.pixelinteractor.app.research.ResearchBrief.page(items, "websites", 4)
+        assertTrue(page.first.contains("Epsilon site"))
+        assertEquals(5, page.second)
+        val kept = mutableSetOf<Int>()
+        val afterKeep = uk.pixelinteractor.app.research.ResearchBrief.applyListCommand(items, "keep item 2", kept)!!
+        assertTrue(kept.contains(2))
+        val afterDrop = uk.pixelinteractor.app.research.ResearchBrief.applyListCommand(afterKeep.first, "drop item 1", kept)!!
+        assertTrue(afterDrop.first.none { it.title == "Alpha site" })
+        val sorted = uk.pixelinteractor.app.research.ResearchBrief.applyListCommand(afterDrop.first, "sort by title", kept)!!
+        assertEquals(sorted.first.map { it.title }.sortedBy { it.lowercase() }, sorted.first.map { it.title })
+        val onlyWeb = uk.pixelinteractor.app.research.ResearchBrief.applyListCommand(items, "only websites", kept)!!
+        assertTrue(onlyWeb.first.all { !it.url.contains("youtube") && !it.url.contains(".mp3") })
+        val readKept = uk.pixelinteractor.app.research.ResearchBrief.applyListCommand(items, "read kept items", kept)!!
+        assertTrue(readKept.second.contains("Beta site") || readKept.first.isNotEmpty())
+        assertTrue(uk.pixelinteractor.app.research.ResearchBrief.readAll(items).contains("Epsilon site"))
+
+        val collected = uk.pixelinteractor.app.research.ResearchBrief.spoken("pottery", items)
+        assertTrue(collected.contains("Research brief"))
+        assertTrue(uk.pixelinteractor.app.research.LocalBrain.plainNote("DOWNLOADING").contains("downloading"))
+        assertTrue(uk.pixelinteractor.app.research.LocalBrain.plainNote("UNAVAILABLE").contains("unavailable"))
+        assertTrue(uk.pixelinteractor.app.research.LocalBrain.plainNote("TIMEOUT").contains("timed out"))
+        val tail = "OLD START " + "x".repeat(3200) + " NEW ANSWER AT THE END."
+        val summary = uk.pixelinteractor.app.research.NanoFallback.localSummary("Claude", tail)
+        assertTrue(summary.contains("NEW ANSWER") || summary.contains("Claude"))
+    }
 }

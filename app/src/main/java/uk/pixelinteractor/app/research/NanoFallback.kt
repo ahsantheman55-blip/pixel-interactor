@@ -15,8 +15,9 @@ object NanoFallback {
     }
 
     fun localSummary(site: String, reply: String): String {
-        val sentences = reply.split(Regex("(?<=[.!?])\\s+")).map { it.trim() }.filter { it.length > 40 }
-        val take = sentences.take(3).joinToString(" ").ifBlank { reply.take(280) }
+        val latest = if (reply.length > 3000) reply.takeLast(3000) else reply
+        val sentences = latest.split(Regex("(?<=[.!?])\\s+")).map { it.trim() }.filter { it.length > 40 }
+        val take = sentences.takeLast(3).joinToString(" ").ifBlank { latest.takeLast(280) }
         return "$site takeaway: $take"
     }
 

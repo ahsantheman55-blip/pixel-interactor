@@ -51,11 +51,39 @@ class MultiAiLoop {
         return "I shaped the question as: $shapedPrompt. Say yes to copy it and open ${current()?.name ?: "the first AI"}."
     }
 
+    fun setShapedPrompt(text: String) {
+        if (text.isNotBlank()) shapedPrompt = text
+        stage = Stage.CONFIRM
+    }
+
     fun confirmPrompt(shaped: String? = null): String {
         if (shaped != null && shaped.isNotBlank()) shapedPrompt = shaped
         if (shapedPrompt.isBlank()) shapedPrompt = shapeLocal()
         stage = Stage.HANDOFF
         return shapedPrompt
+    }
+
+    fun skipCurrent(): String {
+        val skipped = current()?.name ?: "this AI"
+        if (index < sites.lastIndex) {
+            index++
+            stage = Stage.HANDOFF
+            return "Skipped $skipped. Next is ${current()?.name}."
+        }
+        stage = Stage.COMPARE
+        return "Skipped $skipped. That was the last chosen site. Say compare them, or shuffle answers."
+    }
+
+    fun reset() {
+        stage = Stage.IDLE
+        topic = ""
+        index = 0
+        interviewStep = 0
+        interviewAnswers.clear()
+        shapedPrompt = ""
+        captures.clear()
+        summaries.clear()
+        shuffleIndex = 0
     }
 
     fun handedOff(): String {

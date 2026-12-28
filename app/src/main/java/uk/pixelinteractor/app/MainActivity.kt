@@ -161,10 +161,10 @@ class MainActivity : AppCompatActivity() {
             it.prepare()
             aiPane = it
         }
-        WatsonSession.openEmbedded = { url, site ->
+        WatsonSession.openEmbedded = { url, site, prompt ->
             runOnUiThread {
                 WatsonSession.store.update { it.copy(lastPlace = site) }
-                pane.open(url)
+                pane.open(url, prompt)
             }
         }
         WatsonSession.captureEmbedded = { done -> runOnUiThread { pane.captureReply(done) } }

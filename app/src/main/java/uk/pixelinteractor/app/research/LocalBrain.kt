@@ -15,20 +15,33 @@ object LocalBrain {
 
     fun brief(topic: String, items: List<ShortItem>, pages: List<String> = emptyList()): String {
         val structured = ResearchBrief.spoken(topic, items)
-        val nano = tryNano(
+        val nano = tryNanoDetailed(
             "Write a short spoken research brief for a blind British user about $topic. " +
                 "Sources: ${items.take(8).joinToString { it.title }}. Pages: ${pages.take(2).joinToString(" ").take(1200)}"
         )
-        lastEngine = if (nano != null) "gemini-nano" else "extractive"
-        return if (!nano.isNullOrBlank()) "$structured $nano" else structured
+        lastEngine = if (nano.usedNano) "gemini-nano" else "extractive"
+        return if (!nano.text.isNullOrBlank()) "$structured ${nano.text}" else "$structured ${plainNote(nano.reason)}"
     }
 
     fun answer(question: String, brief: String, pages: List<String>): String {
-        val nano = tryNano(
+        val nano = tryNanoDetailed(
             "Answer briefly for a blind British user. Question: $question. Brief: $brief. Pages: ${pages.joinToString(" ").take(1800)}"
         )
-        lastEngine = if (nano != null) "gemini-nano" else "extractive"
-        return nano?.takeIf { it.isNotBlank() } ?: ResearchBrief.answer(question, brief, pages)
+        lastEngine = if (nano.usedNano) "gemini-nano" else "extractive"
+        val local = ResearchBrief.answer(question, brief, pages)
+        return if (!nano.text.isNullOrBlank()) nano.text else "$local ${plainNote(nano.reason)}"
+    }
+
+    fun plainNote(reason: String): String {
+        return when (reason) {
+            "DOWNLOADABLE", "DOWNLOADING" -> "Gemini Nano is still downloading, so I used the collected notes."
+            "UNAVAILABLE" -> "Gemini Nano is unavailable, so I used the collected notes."
+            "TIMEOUT" -> "Gemini Nano timed out, so I used the collected notes."
+            "BUSY" -> "Gemini Nano was busy, so I used the collected notes."
+            "BACKGROUND_USE_BLOCKED" -> "Gemini Nano can think only while Watson is in front, so I used the collected notes."
+            "PER_APP_BATTERY_USE_QUOTA_EXCEEDED" -> "Gemini Nano reached its quota, so I used the collected notes."
+            else -> "Gemini Nano was not used, so I used the collected notes."
+        }
     }
 
     fun summariseOne(site: String, reply: String, foreground: Boolean): NanoFallback.Outcome {
@@ -36,13 +49,14 @@ object LocalBrain {
             lastEngine = "extractive"
             return NanoFallback.Outcome(NanoFallback.localSummary(site, reply), "BACKGROUND_USE_BLOCKED", false)
         }
-        val nano = tryNanoDetailed("Summarise this one AI reply into a short spoken takeaway for a blind British user. Site: $site. Reply: ${reply.take(1500)}")
+        val latest = if (reply.length > 3000) reply.takeLast(3000) else reply
+        val nano = tryNanoDetailed("Summarise this one AI reply into a short spoken takeaway for a blind British user. Site: $site. Reply: $latest")
         return if (!nano.text.isNullOrBlank()) {
             lastEngine = "gemini-nano"
             NanoFallback.Outcome(nano.text, "ok", true)
         } else {
             lastEngine = "extractive"
-            NanoFallback.Outcome(NanoFallback.localSummary(site, reply), nano.reason, false)
+            NanoFallback.Outcome(NanoFallback.localSummary(site, latest), nano.reason, false)
         }
     }
 
@@ -78,7 +92,12 @@ object LocalBrain {
             val futures = com.google.mlkit.genai.prompt.java.GenerativeModelFutures.from(model)
             val status = futures.checkStatus().get(3, TimeUnit.SECONDS)
             if (status != com.google.mlkit.genai.common.FeatureStatus.AVAILABLE) {
-                return NanoFallback.Outcome(null, "UNAVAILABLE", false)
+                val reason = when (status) {
+                    com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+                    com.google.mlkit.genai.common.FeatureStatus.DOWNLOADING -> "DOWNLOADING"
+                    else -> "UNAVAILABLE"
+                }
+                return NanoFallback.Outcome(null, reason, false)
             }
             val response = futures.generateContent(prompt.take(2500)).get(10, TimeUnit.SECONDS)
             val text = response.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
@@ -96,7 +115,8 @@ object LocalBrain {
                 } catch (_: Throwable) {
                 }
             }
-            NanoFallback.Outcome(null, reason, false)
+            val timedOut = error is java.util.concurrent.TimeoutException || error.cause is java.util.concurrent.TimeoutException
+            NanoFallback.Outcome(null, if (timedOut) "TIMEOUT" else reason, false)
         }
     }
 }

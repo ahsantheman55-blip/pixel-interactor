@@ -68,6 +68,10 @@ class PhaseTwo(
     private var loopItems: List<ShortItem> = emptyList()
     private val loopApps = mutableListOf<String>()
     private var chimePosted: Boolean = false
+    private var collectedItems: List<ShortItem> = emptyList()
+    private val keptItems = mutableSetOf<Int>()
+    private val pageOffsets = mutableMapOf("websites" to 0, "audio" to 0, "video" to 0)
+    private var waitingForNextAi: Boolean = false
 
     fun trackOpenApp(pkg: String) {
         if (pkg.isBlank() || pkg == context.packageName) return
@@ -106,13 +110,30 @@ class PhaseTwo(
             startMultiAi(command.argument.ifBlank { text })
             return true
         }
-        if (text.lowercase().contains("open in chrome")) {
+        if (multiAi.stage != uk.pixelinteractor.app.research.MultiAiLoop.Stage.IDLE &&
+            text.lowercase().contains("open in chrome")
+        ) {
             uk.pixelinteractor.app.WatsonSession.forceChrome = true
             uk.pixelinteractor.app.WatsonSession.hideEmbedded?.invoke()
             fallbackAiToChrome(multiAi.current()?.url.orEmpty())
             return true
         }
         if (multiAi.stage != uk.pixelinteractor.app.research.MultiAiLoop.Stage.IDLE && handleMultiAi(command, text, service)) {
+            return true
+        }
+        if (handleCollectedList(text)) return true
+        if (wantsThinking(text) && collectedItems.isNotEmpty()) {
+            background {
+                val thought = uk.pixelinteractor.app.research.LocalBrain.brief(
+                    store.snapshot().sessions.lastOrNull()?.criteria ?: "this research",
+                    collectedItems,
+                    fetchedPages
+                )
+                main.post {
+                    briefText = thought
+                    say(thought)
+                }
+            }
             return true
         }
         if (command.kind == ParsedCommand.Kind.READ_SCREEN ||
@@ -966,7 +987,10 @@ class PhaseTwo(
                 val mode = if (sandbox()) "Sandbox mode, so this list is voice only." else "The list is at the top of the Watson screen for TalkBack."
                 val held = if (plan != null) " The plan is stored for this project. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
                 val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(criteria, session.items, store.snapshot().siteFeedback)
-                val brief = uk.pixelinteractor.app.research.LocalBrain.brief(criteria, session.items)
+                val brief = uk.pixelinteractor.app.research.ResearchBrief.spoken(criteria, session.items)
+                collectedItems = session.items
+                keptItems.clear()
+                pageOffsets.keys.forEach { pageOffsets[it] = 0 }
                 briefText = brief
                 store.setPending(PendingAdvice("research-brief", criteria, advice.firstUrl, advice.firstTitle))
                 say("$sourceNote $mode ${advice.spoken} $brief The list is saved. Say yes to continue, or ask a question about the brief.")
@@ -1012,7 +1036,10 @@ class PhaseTwo(
             autoSaveCurated(criteria, rankedItems)
             store.update { it.copy(internalLinks = (it.internalLinks + rankedItems.map { item -> LinkNote(item.title, item.url, item.summary) }).distinctBy { link -> link.url.ifBlank { link.title } }.takeLast(5000)) }
             store.addTrail(criteria)
-            val brief = uk.pixelinteractor.app.research.LocalBrain.brief(criteria, rankedItems)
+            val brief = uk.pixelinteractor.app.research.ResearchBrief.spoken(criteria, rankedItems)
+            collectedItems = rankedItems
+            keptItems.clear()
+            pageOffsets.keys.forEach { pageOffsets[it] = 0 }
             briefText = brief
             store.setPending(PendingAdvice("research-brief", criteria, advice.firstUrl, advice.firstTitle))
             main.post {
@@ -1729,7 +1756,28 @@ class PhaseTwo(
     }
 
     private fun handleMultiAi(command: ParsedCommand, text: String, service: WatsonAccessibilityService?): Boolean {
-        val value = text.lowercase()
+        val value = text.lowercase().trim()
+        if (value == "cancel" || value.contains("stop loop") || value.contains("exit loop")) {
+            waitingForNextAi = false
+            multiAi.reset()
+            uk.pixelinteractor.app.WatsonSession.hideEmbedded?.invoke()
+            say("Multi-AI loop stopped.")
+            return true
+        }
+        if (value == "skip" || value.contains("skip this ai")) {
+            waitingForNextAi = false
+            val spoken = multiAi.skipCurrent()
+            say(spoken)
+            if (multiAi.stage == uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF) {
+                copyPromptAndOpen(service)
+            }
+            return true
+        }
+        if (waitingForNextAi && (value.contains("next ai") || command.kind == ParsedCommand.Kind.YES)) {
+            waitingForNextAi = false
+            copyPromptAndOpen(service)
+            return true
+        }
         when (multiAi.stage) {
             uk.pixelinteractor.app.research.MultiAiLoop.Stage.INTERVIEW -> {
                 say(multiAi.answerInterview(text))
@@ -1741,7 +1789,7 @@ class PhaseTwo(
                             uk.pixelinteractor.app.WatsonSession.watsonInForeground
                         )
                         main.post {
-                            multiAi.confirmPrompt(shaped.text)
+                            multiAi.setShapedPrompt(shaped.text ?: multiAi.shapeLocal())
                             say("I shaped the question as: ${multiAi.shapedPrompt}. Say yes to copy it and open ${multiAi.current()?.name}.")
                         }
                     }
@@ -1753,7 +1801,7 @@ class PhaseTwo(
                     copyPromptAndOpen(service)
                     return true
                 }
-                multiAi.confirmPrompt(text)
+                multiAi.setShapedPrompt(text)
                 say("Updated question: ${multiAi.shapedPrompt}. Say yes to copy it and open ${multiAi.current()?.name}.")
                 return true
             }
@@ -1804,7 +1852,7 @@ class PhaseTwo(
             uk.pixelinteractor.app.WatsonSession.openEmbedded != null
         ) {
             multiAi.handedOff()
-            uk.pixelinteractor.app.WatsonSession.openEmbedded?.invoke(site.url, site.name)
+            uk.pixelinteractor.app.WatsonSession.openEmbedded?.invoke(site.url, site.name, prompt)
             return
         }
         openAiSite(site.url)
@@ -1882,10 +1930,16 @@ class PhaseTwo(
             val outcome = uk.pixelinteractor.app.research.LocalBrain.summariseOne(site, reply, foreground)
             main.post {
                 val spoken = multiAi.summarised(outcome.text ?: reply.take(280))
-                val fallback = if (!outcome.usedNano) " Gemini Nano was not used for this takeaway (${outcome.reason})." else ""
+                val fallback = if (!outcome.usedNano) " ${uk.pixelinteractor.app.research.LocalBrain.plainNote(outcome.reason)}" else ""
                 say("$spoken$fallback")
                 if (multiAi.stage == uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF) {
-                    copyPromptAndOpen(WatsonAccessibilityService.instance)
+                    waitingForNextAi = true
+                    afterSpeech {
+                        if (waitingForNextAi && multiAi.stage == uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF) {
+                            waitingForNextAi = false
+                            copyPromptAndOpen(WatsonAccessibilityService.instance)
+                        }
+                    }
                 }
             }
         }
@@ -2293,6 +2347,60 @@ class PhaseTwo(
                 }
             }
         }
+    }
+
+    private fun handleCollectedList(text: String): Boolean {
+        if (collectedItems.isEmpty()) return false
+        val value = text.lowercase().trim()
+        when {
+            value.contains("more websites") -> {
+                val (spoken, next) = uk.pixelinteractor.app.research.ResearchBrief.page(collectedItems, "websites", pageOffsets["websites"] ?: 0)
+                pageOffsets["websites"] = next
+                say(spoken)
+                return true
+            }
+            value.contains("more audio") -> {
+                val (spoken, next) = uk.pixelinteractor.app.research.ResearchBrief.page(collectedItems, "audio", pageOffsets["audio"] ?: 0)
+                pageOffsets["audio"] = next
+                say(spoken)
+                return true
+            }
+            value.contains("more video") -> {
+                val (spoken, next) = uk.pixelinteractor.app.research.ResearchBrief.page(collectedItems, "video", pageOffsets["video"] ?: 0)
+                pageOffsets["video"] = next
+                say(spoken)
+                return true
+            }
+            value.contains("read all") -> {
+                say(uk.pixelinteractor.app.research.ResearchBrief.readAll(collectedItems))
+                return true
+            }
+        }
+        val applied = uk.pixelinteractor.app.research.ResearchBrief.applyListCommand(collectedItems, value, keptItems) ?: return false
+        collectedItems = applied.first
+        if (value.contains("only ") || value.contains("drop") || value.contains("sort")) {
+            keptItems.clear()
+            showShortlist(collectedItems, !sandbox())
+        }
+        say(applied.second)
+        return true
+    }
+
+    private fun wantsThinking(text: String): Boolean {
+        val value = text.lowercase()
+        return value.contains("ask nano") || value.contains("summarise") || value.contains("summarize") ||
+            value.contains("think about") || value.contains("curate this") || value.contains("curate the")
+    }
+
+    private fun afterSpeech(then: () -> Unit) {
+        fun wait() {
+            if (tts.speaking) {
+                main.postDelayed({ wait() }, 250)
+            } else {
+                then()
+            }
+        }
+        main.postDelayed({ wait() }, 400)
     }
 
     private fun background(block: () -> Unit) {
