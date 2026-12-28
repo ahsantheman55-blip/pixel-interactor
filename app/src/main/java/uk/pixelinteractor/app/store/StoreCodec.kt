@@ -99,6 +99,7 @@ object StoreCodec {
             }
         })
         root.put("wikiHandoff", state.wikiHandoff)
+        root.put("youtubeHandoff", state.youtubeHandoff)
         return root.toString()
     }
 
@@ -185,7 +186,8 @@ object StoreCodec {
             pageLinks = root.optJSONArray("pageLinks").mapObjects {
                 LinkNote(it.optString("title"), it.optString("url"), it.optString("note"))
             },
-            wikiHandoff = root.optString("wikiHandoff")
+            wikiHandoff = root.optString("wikiHandoff"),
+            youtubeHandoff = root.optString("youtubeHandoff")
         )
     }
 
@@ -393,5 +395,6 @@ data class StoreState(
     val filmList: List<String> = emptyList(),
     val internalLinks: List<LinkNote> = emptyList(),
     val pageLinks: List<LinkNote> = emptyList(),
-    val wikiHandoff: String = ""
+    val wikiHandoff: String = "",
+    val youtubeHandoff: String = ""
 )

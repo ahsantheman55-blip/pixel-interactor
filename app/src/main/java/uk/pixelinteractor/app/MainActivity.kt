@@ -34,8 +34,9 @@ class MainActivity : AppCompatActivity() {
         shortlistHeading = findViewById(R.id.shortlistHeading)
         grokKey = findViewById(R.id.grokKey)
         WatsonSession.ensure(this)
-        uk.pixelinteractor.app.research.LocalBrain.ensureReadyAsync()
         bindAiPane()
+        findViewById<Button>(R.id.listenButton).setOnClickListener { startListenFromButton() }
+        WatsonSession.requestListenPermission = { runOnUiThread { requestMicThenListen() } }
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
         val launchedFrom = callingPackage
@@ -171,6 +172,10 @@ class MainActivity : AppCompatActivity() {
                 pane.open(url, prompt)
             }
         }
+        WatsonSession.playYoutube = { videoId, start ->
+            runOnUiThread { pane.openYoutube(videoId, start) }
+        }
+        WatsonSession.playbackSeconds = { pane.playbackSeconds }
         WatsonSession.captureEmbedded = { done -> runOnUiThread { pane.captureReply(done) } }
         WatsonSession.hideEmbedded = {
             runOnUiThread {
@@ -215,6 +220,25 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         // Leave TalkBack's accessibility volume alone. Watson speaks on the media stream.
+    }
+
+    private fun startListenFromButton() {
+        if (WatsonSession.ready) WatsonSession.tts.stop()
+        if (!hasMic()) {
+            val message = "Microphone permission is needed. Allow the microphone, then tap Listen."
+            setStatus(message)
+            WatsonSession.speak(this, message)
+            requestMicThenListen()
+            return
+        }
+        uk.pixelinteractor.app.speech.Chime.play()
+        setStatus("Listening")
+        applyAwake(true)
+        WatsonSession.forceListen()
+    }
+
+    private fun requestMicThenListen() {
+        requestNeededPermissions()
     }
 
     private fun requestNeededPermissions() {

@@ -12,7 +12,16 @@ object SpeechErrors {
             error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
             error == SpeechRecognizer.ERROR_AUDIO ||
             error == SpeechRecognizer.ERROR_SERVER ||
+            error == SpeechRecognizer.ERROR_NETWORK ||
             error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED
+    }
+
+    fun shouldPromptRetry(error: Int): Boolean {
+        return error == SpeechRecognizer.ERROR_NO_MATCH ||
+            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+            error == SpeechRecognizer.ERROR_AUDIO ||
+            error == SpeechRecognizer.ERROR_NETWORK
     }
 
     fun shouldFallbackFromOnDevice(error: Int): Boolean {

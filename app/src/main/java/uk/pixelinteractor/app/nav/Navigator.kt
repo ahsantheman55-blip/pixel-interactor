@@ -46,6 +46,11 @@ class Navigator(
         sandbox = TalkBackState.sandboxLikely(context)
     }
 
+    fun wakeForListen() {
+        awake = true
+        onSleepChanged(true)
+    }
+
     fun greet() {
         refreshSandbox()
         awake = true
@@ -60,8 +65,9 @@ class Navigator(
     }
 
     fun onHeard(raw: String) {
+        val cleaned = uk.pixelinteractor.app.research.RequestCleaner.cleanUtterance(raw).ifBlank { raw }
         if (!awake) {
-            if (CommandParser.parse(raw).kind == ParsedCommand.Kind.WAKE_UP) {
+            if (CommandParser.parse(cleaned).kind == ParsedCommand.Kind.WAKE_UP) {
                 handle(ParsedCommand(ParsedCommand.Kind.WAKE_UP))
             }
             return
@@ -116,7 +122,7 @@ class Navigator(
                     phaseTwo.handle(CommandParser.parse(raw), raw, WatsonAccessibilityService.instance)
                     return
                 }
-                handle(CommandParser.parse(raw), raw)
+                handle(CommandParser.parse(cleaned), cleaned)
             }
         }
     }

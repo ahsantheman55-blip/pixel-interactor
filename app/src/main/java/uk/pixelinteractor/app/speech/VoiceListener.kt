@@ -35,6 +35,20 @@ class VoiceListener(
         }
     }
 
+    fun forceListen() {
+        main.post {
+            running = true
+            listening = false
+            main.removeCallbacks(retryRunnable)
+            try {
+                recognizer?.cancel()
+            } catch (_: Exception) {
+            }
+            recreateRecognizer()
+            listenNow()
+        }
+    }
+
     fun stop() {
         running = false
         listening = false
@@ -128,6 +142,11 @@ class VoiceListener(
 
     override fun onError(error: Int) {
         listening = false
+        if (SpeechErrors.shouldPromptRetry(error)) {
+            recreateRecognizer()
+            onFailed(error)
+            return
+        }
         if (SpeechErrors.isSilence(error)) {
             restartLater(300)
             return

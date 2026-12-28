@@ -9,7 +9,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 object WikipediaReader {
-    const val USER_AGENT = "Watson/0.8.4 (Android; blind-accessible research companion)"
+    const val USER_AGENT = "Watson/0.8.5 (Android; blind-accessible research companion)"
     const val HOME = "https://en.wikipedia.org/wiki/Main_Page"
 
     data class Article(
@@ -19,6 +19,43 @@ object WikipediaReader {
         val sections: List<String>
     )
 
+    data class Candidate(val title: String, val snippet: String, val url: String)
+
+    fun searchCandidates(topic: String): List<Candidate> {
+        val encoded = URLEncoder.encode(topic, StandardCharsets.UTF_8)
+        val raw = get("https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=15&format=json")
+        return parseSearch(raw)
+            .filter { candidate ->
+                val hay = "${candidate.title} ${candidate.snippet}".lowercase()
+                !hay.contains("disambiguation") && candidate.snippet.length >= 40
+            }
+            .take(10)
+    }
+
+    fun parseSearch(raw: String): List<Candidate> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val hits = JSONObject(raw).optJSONObject("query")?.optJSONArray("search") ?: return emptyList()
+            (0 until hits.length()).mapNotNull { index ->
+                val item = hits.optJSONObject(index) ?: return@mapNotNull null
+                val title = item.optString("title")
+                if (title.isBlank()) return@mapNotNull null
+                val snippet = item.optString("snippet").replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+                Candidate(title, snippet, "https://en.wikipedia.org/wiki/${encodeTitle(title)}")
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun spokenCandidates(candidates: List<Candidate>): String {
+        if (candidates.isEmpty()) return "No Wikipedia articles were found."
+        return candidates.mapIndexed { index, candidate ->
+            val snippet = candidate.snippet.take(140)
+            "${index + 1}. ${candidate.title}${if (snippet.isBlank()) "" else " — $snippet"}"
+        }.joinToString(". ") + ". Say a number to open it."
+    }
+
     fun extractTopic(raw: String): String? {
         val text = normalise(raw)
         val patterns = listOf(
@@ -26,6 +63,7 @@ object WikipediaReader {
             Regex("""^go to wikipedia about (.+)$"""),
             Regex("""^open wikipedia about (.+)$"""),
             Regex("""^search wikipedia for (.+)$"""),
+            Regex("""^wikipedia search for (.+)$"""),
             Regex("""^look up (.+) on wikipedia$"""),
             Regex("""^read about (.+) on wikipedia$"""),
             Regex("""^wikipedia about (.+)$"""),

@@ -37,6 +37,12 @@ object SessionHandoff {
         return current
     }
 
+    fun previous(): Bookmark {
+        if (!current.active) return current
+        current = current.copy(index = (current.index - 1).coerceAtLeast(0))
+        return current
+    }
+
     fun restore(): Bookmark = current
 
     fun youtubeQuery(spokenTopic: String, articleTitle: String = current.title): String {

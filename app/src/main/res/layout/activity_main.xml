@@ -21,6 +21,18 @@
             android:textSize="36sp"
             android:textStyle="bold" />
 
+        <Button
+            android:id="@+id/listenButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:contentDescription="Listen. Speak to Watson"
+            android:importantForAccessibility="yes"
+            android:minHeight="88dp"
+            android:text="Listen / Speak to Watson"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
         <TextView
             android:id="@+id/shortlistHeading"
             android:layout_width="match_parent"

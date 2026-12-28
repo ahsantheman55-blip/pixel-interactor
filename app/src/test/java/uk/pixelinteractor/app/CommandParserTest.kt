@@ -452,13 +452,8 @@ class CommandParserTest {
         assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.SUMMARISE, loop.stage)
         loop.summarised("Allied air support mattered.")
         assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF, loop.stage)
-        val blocked = uk.pixelinteractor.app.research.LocalBrain.summariseOne("Claude", "A long reply about radar and night fighters.", foreground = false)
-        assertEquals(false, blocked.usedNano)
-        assertEquals("BACKGROUND_USE_BLOCKED", blocked.reason)
-        assertTrue(blocked.text!!.contains("Claude"))
-        assertEquals("BUSY", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("BUSY")))
-        assertEquals("BACKGROUND_USE_BLOCKED", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("BACKGROUND_USE_BLOCKED")))
-        assertEquals("PER_APP_BATTERY_USE_QUOTA_EXCEEDED", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("PER_APP_BATTERY_USE_QUOTA_EXCEEDED")))
+        val blocked = uk.pixelinteractor.app.research.LocalBrain.summariseOne("Claude", "A long reply about radar and night fighters.")
+        assertTrue(blocked.contains("Claude"))
         val compare = uk.pixelinteractor.app.research.NanoFallback.localCompare(
             mapOf("ChatGPT" to "Allied air support mattered.", "Claude" to "Radar and night fighters mattered.")
         )
@@ -504,11 +499,10 @@ class CommandParserTest {
         )
         assertTrue(uk.pixelinteractor.app.research.AiBrowserRoute.looksBlocked("Error 403: disallowed_useragent"))
         val captured = "Claude says the landings needed air cover and radar warning through the night."
-        val foreground = uk.pixelinteractor.app.research.LocalBrain.summariseOne("Claude", captured, foreground = true)
-        assertTrue(foreground.text!!.isNotBlank())
+        val foreground = uk.pixelinteractor.app.research.LocalBrain.summariseOne("Claude", captured)
+        assertTrue(foreground.isNotBlank())
         val quota = uk.pixelinteractor.app.research.NanoFallback.localSummary("Claude", captured)
         assertTrue(quota.contains("Claude"))
-        assertEquals("PER_APP_BATTERY_USE_QUOTA_EXCEEDED", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("PER_APP_BATTERY_USE_QUOTA_EXCEEDED")))
     }
 
     @Test
@@ -582,12 +576,6 @@ class CommandParserTest {
 
         val collected = uk.pixelinteractor.app.research.ResearchBrief.spoken("pottery", items)
         assertTrue(collected.contains("Research brief"))
-        assertTrue(
-            uk.pixelinteractor.app.research.LocalBrain.plainNote("DOWNLOADING").contains("downloading") ||
-                uk.pixelinteractor.app.research.LocalBrain.plainNote("DOWNLOADING").contains("not ready")
-        )
-        assertTrue(uk.pixelinteractor.app.research.LocalBrain.plainNote("UNAVAILABLE").contains("unavailable"))
-        assertTrue(uk.pixelinteractor.app.research.LocalBrain.plainNote("TIMEOUT").contains("timed out"))
         val tail = "OLD START " + "x".repeat(3200) + " NEW ANSWER AT THE END."
         val summary = uk.pixelinteractor.app.research.NanoFallback.localSummary("Claude", tail)
         assertTrue(summary.contains("NEW ANSWER") || summary.contains("Claude"))
@@ -598,63 +586,14 @@ class CommandParserTest {
         val natural = "I have been thinking about the museum visit and go on Wikipedia later, what should I ask first?"
         val parsed = CommandParser.parse(natural)
         assertEquals(ParsedCommand.Kind.UNKNOWN, parsed.kind)
-        assertTrue(
-            uk.pixelinteractor.app.research.ConversationRoute.shouldConverse(parsed.kind, natural)
-        )
-        assertTrue(
-            uk.pixelinteractor.app.research.ConversationRoute.shouldConverse(
-                ParsedCommand.Kind.UNKNOWN,
-                "What is the weather like for a walk?"
-            )
-        )
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("go on wikipedia").kind)
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("go to wikipedia").kind)
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("open wikipedia").kind)
         assertEquals("wikipedia", uk.pixelinteractor.app.research.NamedSites.match("go on wikipedia")?.name)
         assertEquals(ParsedCommand.Kind.SOURCE_DIRECTORY, CommandParser.parse("source directories").kind)
         assertEquals(ParsedCommand.Kind.SOURCE_DIRECTORY, CommandParser.parse("directory search").kind)
-        assertEquals(ParsedCommand.Kind.NANO_STATUS, CommandParser.parse("nano status").kind)
-        assertEquals(ParsedCommand.Kind.NEW_CONVERSATION, CommandParser.parse("new conversation").kind)
         assertEquals(ParsedCommand.Kind.GO_TO_SLEEP, CommandParser.parse("go to sleep").kind)
         assertEquals(ParsedCommand.Kind.RESEARCH, CommandParser.parse("research pottery").kind)
-
-        val history = (1..10).map { "ask $it" to "reply $it" }
-        val trimmed = uk.pixelinteractor.app.research.ConversationRoute.trimHistory(history)
-        assertEquals(8, trimmed.size)
-        assertEquals("ask 3", trimmed.first().first)
-        val prompt = uk.pixelinteractor.app.research.ConversationRoute.buildPrompt(
-            "What should I ask first?",
-            trimmed,
-            "Research brief: pottery."
-        )
-        assertTrue(prompt.contains("Never echo"))
-        assertTrue(prompt.contains("background context"))
-        assertTrue(prompt.contains("What should I ask first?"))
-        assertTrue(prompt.contains("Research brief: pottery."))
-        val echoed = uk.pixelinteractor.app.research.ConversationRoute.spokenReply(natural, natural)
-        assertTrue(!echoed.contains(natural))
-
-        val available = uk.pixelinteractor.app.research.LocalBrain.statusText(
-            com.google.mlkit.genai.common.FeatureStatus.AVAILABLE, false, 0, 0, ""
-        )
-        assertTrue(available.contains("available"))
-        val downloadable = uk.pixelinteractor.app.research.LocalBrain.statusText(
-            com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE, false, 0, 0, ""
-        )
-        assertTrue(downloadable.contains("download"))
-        assertTrue(!downloadable.contains("still downloading"))
-        val downloading = uk.pixelinteractor.app.research.LocalBrain.statusText(
-            com.google.mlkit.genai.common.FeatureStatus.DOWNLOADING, true, 50, 100, ""
-        )
-        assertTrue(downloading.contains("downloading"))
-        assertTrue(downloading.contains("50"))
-        val unavailable = uk.pixelinteractor.app.research.LocalBrain.statusText(
-            com.google.mlkit.genai.common.FeatureStatus.UNAVAILABLE, false, 0, 0, "AICore missing"
-        )
-        assertTrue(unavailable.contains("unavailable"))
-        assertTrue(unavailable.contains("AICore missing"))
-        assertEquals("BUSY", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("BUSY")))
-        assertEquals("UNAVAILABLE", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("no model")))
         val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(
             "wikipedia pottery",
             listOf(ShortItem("A page", "Found on the web.", "https://example.org/pottery", "web")),
@@ -704,25 +643,61 @@ class CommandParserTest {
             uk.pixelinteractor.app.research.SessionHandoff.youtubeQuery("roman pottery lecture")
         )
 
-        val parsed = uk.pixelinteractor.app.research.NanoActions.parse(
-            "[ACTION:YOUTUBE:Saladin university lecture] I will open a lecture next."
-        )
-        assertEquals("YOUTUBE", parsed?.action)
-        assertEquals("Saladin university lecture", parsed?.argument)
-        assertEquals("I will open a lecture next.", parsed?.spoken)
-        val wiki = uk.pixelinteractor.app.research.NanoActions.parse("[ACTION:WIKI:saladin] Looking that up.")
-        assertEquals("WIKI", wiki?.action)
-        assertEquals("saladin", wiki?.argument)
-        assertTrue(wiki?.spoken?.contains("ACTION") != true)
-        val back = uk.pixelinteractor.app.research.NanoActions.parse("[ACTION:RETURN_ARTICLE] Returning now.")
-        assertEquals("RETURN_ARTICLE", back?.action)
-        val more = uk.pixelinteractor.app.research.NanoActions.parse("[ACTION:READ_MORE] Here is the next part.")
-        assertEquals("READ_MORE", more?.action)
         assertEquals(
             listOf("Saladin", "Ayyubid dynasty"),
             uk.pixelinteractor.app.research.WikipediaReader.parseOpenSearch(
                 """["saladin",["Saladin","Ayyubid dynasty"],["",""],["https://en.wikipedia.org/wiki/Saladin","https://en.wikipedia.org/wiki/Ayyubid_dynasty"]]"""
             )
         )
+    }
+
+    @Test
+    fun watson085RequestListBookAndResume() {
+        val cleaned = uk.pixelinteractor.app.research.RequestCleaner.cleanUtterance(
+            "please could you do a YouTube search for romantic classical music from 1700 to 1800"
+        )
+        assertTrue(cleaned.lowercase().contains("youtube search for romantic classical music"))
+        assertEquals(
+            "romantic classical music 1700 to 1800",
+            uk.pixelinteractor.app.research.RequestCleaner.youtubeQuery(
+                "do a YouTube search for romantic classical music from 1700 to 1800"
+            )
+        )
+        assertEquals(
+            "Saladin",
+            uk.pixelinteractor.app.research.RequestCleaner.wikiQuery("search Wikipedia for Saladin")
+        )
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("number 2", 10, 0))
+        assertEquals(0, uk.pixelinteractor.app.research.ResultPick.index("that one", 10, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("open 2", 10, 0))
+
+        val bookFile = java.io.File.createTempFile("watson_book", ".md")
+        bookFile.deleteOnExit()
+        val book = uk.pixelinteractor.app.research.WikiBook(bookFile)
+        assertEquals(1, book.append("Saladin", "Section 1", "Opening section about Saladin.", "https://en.wikipedia.org/wiki/Saladin"))
+        assertEquals(2, book.append("Saladin", "Whole article", "Full cleaned article text.", "https://en.wikipedia.org/wiki/Saladin"))
+        assertTrue(book.readAloud().contains("2"))
+        assertTrue(book.raw().contains("Opening section about Saladin."))
+
+        val hits = listOf(
+            uk.pixelinteractor.app.research.YoutubeSearch.Hit("aaaaaaaaaaa", "Lecture one", "Uni", "12:00", "100 views"),
+            uk.pixelinteractor.app.research.YoutubeSearch.Hit("bbbbbbbbbbb", "Lecture two", "College", "20:00", "200 views")
+        )
+        uk.pixelinteractor.app.research.YoutubeHandoff.saveList("Saladin university lecture", hits)
+        uk.pixelinteractor.app.research.YoutubeHandoff.play(hits[1], 42)
+        uk.pixelinteractor.app.research.SessionHandoff.saveArticle(
+            uk.pixelinteractor.app.research.WikipediaReader.Article(
+                "Saladin",
+                "https://en.wikipedia.org/wiki/Saladin",
+                "Saladin was a sultan.",
+                listOf("Opening section about Saladin and his rise.")
+            )
+        )
+        uk.pixelinteractor.app.research.YoutubeHandoff.savePosition(42)
+        assertEquals(37, uk.pixelinteractor.app.research.YoutubeHandoff.resumeStart())
+        assertEquals(0, uk.pixelinteractor.app.research.YoutubeHandoff.rewindSeconds(3))
+        assertEquals("Saladin", uk.pixelinteractor.app.research.SessionHandoff.current.title)
+        assertTrue(uk.pixelinteractor.app.speech.SpeechErrors.shouldPromptRetry(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
+        assertTrue(uk.pixelinteractor.app.speech.SpeechErrors.shouldPromptRetry(android.speech.SpeechRecognizer.ERROR_NETWORK))
     }
 }

@@ -74,6 +74,9 @@ class PhaseTwo(
     private var waitingForNextAi: Boolean = false
     private val conversation = mutableListOf<Pair<String, String>>()
     private var awaitingWikiTopic: Boolean = false
+    private var wikiCandidates: List<uk.pixelinteractor.app.research.WikipediaReader.Candidate> = emptyList()
+    private var lastPickIndex: Int = 0
+    private val wikiBook = uk.pixelinteractor.app.research.WikiBook(java.io.File(context.filesDir, "watson_book.md"))
 
     fun trackOpenApp(pkg: String) {
         if (pkg.isBlank() || pkg == context.packageName) return
@@ -123,29 +126,15 @@ class PhaseTwo(
         if (multiAi.stage != uk.pixelinteractor.app.research.MultiAiLoop.Stage.IDLE && handleMultiAi(command, text, service)) {
             return true
         }
-        if (command.kind == ParsedCommand.Kind.NANO_STATUS ||
-            text.lowercase() in setOf("nano status", "check nano", "is nano ready")
+        if (command.kind == ParsedCommand.Kind.STOP_SPEAKING || text.equals("stop", true) ||
+            text.equals("stop reading", true)
         ) {
-            background {
-                uk.pixelinteractor.app.research.LocalBrain.ensureReadyAsync()
-                val report = uk.pixelinteractor.app.research.LocalBrain.statusReport()
-                main.post { say(report) }
-            }
-            return true
-        }
-        if (command.kind == ParsedCommand.Kind.NEW_CONVERSATION ||
-            text.lowercase() in setOf("new conversation", "clear chat", "clear conversation")
-        ) {
-            conversation.clear()
-            say("Conversation cleared.")
-            return true
-        }
-        if (command.kind == ParsedCommand.Kind.STOP_SPEAKING || text.equals("stop", true)) {
             tts.stop()
             say("Stopped.")
             return true
         }
         restoreWikiHandoff()
+        restoreYoutubeHandoff()
         if (awaitingWikiTopic && text.isNotBlank() &&
             command.kind != ParsedCommand.Kind.GO_TO_SLEEP &&
             command.kind != ParsedCommand.Kind.STOP_SPEAKING
@@ -154,18 +143,34 @@ class PhaseTwo(
             startWikipedia(text)
             return true
         }
+        if (handleBookCommand(text)) return true
+        if (handleResultPick(text)) return true
         if (command.kind == ParsedCommand.Kind.WIKI_LOOKUP ||
             uk.pixelinteractor.app.research.WikipediaReader.extractTopic(text) != null ||
-            uk.pixelinteractor.app.research.WikipediaReader.isHomeRequest(text)
+            uk.pixelinteractor.app.research.WikipediaReader.isHomeRequest(text) ||
+            text.lowercase().startsWith("wikipedia search for ")
         ) {
             val topic = command.argument.ifBlank {
-                uk.pixelinteractor.app.research.WikipediaReader.extractTopic(text).orEmpty()
+                uk.pixelinteractor.app.research.RequestCleaner.wikiQuery(text)
+                    .takeIf { it.lowercase() !in setOf("wikipedia", "go on wikipedia", "go to wikipedia", "open wikipedia") }
+                    .orEmpty()
             }
             startWikipedia(topic)
             return true
         }
-        if (command.kind == ParsedCommand.Kind.YOUTUBE_LECTURE || youtubeLectureRequest(text)) {
-            handoffToYoutube(command.argument.ifBlank { youtubeLectureTopic(text) })
+        if (command.kind == ParsedCommand.Kind.YOUTUBE_SEARCH ||
+            command.kind == ParsedCommand.Kind.YOUTUBE_LECTURE ||
+            youtubeLectureRequest(text) ||
+            text.lowercase().startsWith("find ") && text.lowercase().contains(" on youtube")
+        ) {
+            val query = uk.pixelinteractor.app.research.RequestCleaner.youtubeQuery(
+                command.argument.ifBlank { text }
+            )
+            searchYoutubeList(query)
+            return true
+        }
+        if (returnYoutubeRequest(text)) {
+            resumeYoutube()
             return true
         }
         if (command.kind == ParsedCommand.Kind.RETURN_ARTICLE || returnArticleRequest(text)) {
@@ -178,6 +183,12 @@ class PhaseTwo(
             readMoreArticle()
             return true
         }
+        if (text.equals("previous section", true) &&
+            uk.pixelinteractor.app.research.SessionHandoff.current.active
+        ) {
+            previousArticleSection()
+            return true
+        }
         if (command.kind == ParsedCommand.Kind.OPEN_SITE ||
             uk.pixelinteractor.app.research.NamedSites.match(text) != null
         ) {
@@ -185,10 +196,6 @@ class PhaseTwo(
             return true
         }
         if (handleCollectedList(text)) return true
-        if (wantsThinking(text)) {
-            speakNano(text)
-            return true
-        }
         if (command.kind == ParsedCommand.Kind.READ_SCREEN ||
             uk.pixelinteractor.app.reading.HandsFreeReading.wantsScreenRead(text)
         ) {
@@ -247,10 +254,6 @@ class PhaseTwo(
         }
         if (!ModeGate.isContinuous(store.snapshot().watsonMode) && needsAdvice(command.kind)) {
             adviseThenWait(command, raw, service)
-            return true
-        }
-        if (uk.pixelinteractor.app.research.ConversationRoute.shouldConverse(command.kind, text)) {
-            speakNano(text)
             return true
         }
         return false
@@ -435,7 +438,7 @@ class PhaseTwo(
                 true
             }
             ParsedCommand.Kind.YOUTUBE_LECTURE -> {
-                handoffToYoutube(command.argument)
+                searchYoutubeList(command.argument)
                 true
             }
             ParsedCommand.Kind.RETURN_ARTICLE -> {
@@ -931,7 +934,7 @@ class PhaseTwo(
             return false
         }
         if (text.isNotBlank()) {
-            speakNano(text)
+            say("I did not catch a request. Tap Listen and say a Wikipedia search, a YouTube search, or a number.")
             return true
         }
         return false
@@ -1569,7 +1572,7 @@ class PhaseTwo(
             store.saveItinerary("$mode: $topic", items.map { it.title })
             main.post {
                 if (items.isEmpty()) {
-                    say("I could not find study sources for $topic. Ask me the question and I will answer from Gemini Nano.")
+                    say("I could not find study sources for $topic. Try a Wikipedia search.")
                     return@post
                 }
                 showShortlist(items, !sandbox())
@@ -1842,17 +1845,10 @@ class PhaseTwo(
             uk.pixelinteractor.app.research.MultiAiLoop.Stage.INTERVIEW -> {
                 say(multiAi.answerInterview(text))
                 if (multiAi.stage == uk.pixelinteractor.app.research.MultiAiLoop.Stage.CONFIRM) {
-                    background {
-                        val shaped = uk.pixelinteractor.app.research.LocalBrain.shapePrompt(
-                            multiAi.topic,
-                            multiAi.interviewAnswers,
-                            uk.pixelinteractor.app.WatsonSession.watsonInForeground
-                        )
-                        main.post {
-                            multiAi.setShapedPrompt(shaped.text ?: multiAi.shapeLocal())
-                            say("I shaped the question as: ${multiAi.shapedPrompt}. Say yes to copy it and open ${multiAi.current()?.name}.")
-                        }
-                    }
+                    multiAi.setShapedPrompt(
+                        uk.pixelinteractor.app.research.LocalBrain.shapePrompt(multiAi.topic, multiAi.interviewAnswers)
+                    )
+                    say("I shaped the question as: ${multiAi.shapedPrompt}. Say yes to copy it and open ${multiAi.current()?.name}.")
                 }
                 return true
             }
@@ -1985,13 +1981,10 @@ class PhaseTwo(
         val site = multiAi.current()?.name ?: return
         val reply = multiAi.captures[site].orEmpty()
         background {
-            val foreground = uk.pixelinteractor.app.WatsonSession.watsonInForeground ||
-                WatsonAccessibilityService.instance?.foregroundPackage == context.packageName
-            val outcome = uk.pixelinteractor.app.research.LocalBrain.summariseOne(site, reply, foreground)
+            val summary = uk.pixelinteractor.app.research.LocalBrain.summariseOne(site, reply)
             main.post {
-                val spoken = multiAi.summarised(outcome.text ?: reply.take(280))
-                val fallback = if (!outcome.usedNano) " ${uk.pixelinteractor.app.research.LocalBrain.plainNote(outcome.reason)}" else ""
-                say("$spoken$fallback")
+                val spoken = multiAi.summarised(summary.ifBlank { reply.take(280) })
+                say(spoken)
                 if (multiAi.stage == uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF) {
                     waitingForNextAi = true
                     afterSpeech {
@@ -2008,8 +2001,8 @@ class PhaseTwo(
     private fun compareMultiAi() {
         background {
             val foreground = uk.pixelinteractor.app.WatsonSession.watsonInForeground
-            val outcome = uk.pixelinteractor.app.research.LocalBrain.compareSummaries(multiAi.summaries, foreground)
-            main.post { say(multiAi.compareSpoken(outcome.text ?: "I could not compare the answers yet.")) }
+            val comparison = uk.pixelinteractor.app.research.LocalBrain.compareSummaries(multiAi.summaries)
+            main.post { say(multiAi.compareSpoken(comparison)) }
         }
     }
 
@@ -2170,7 +2163,7 @@ class PhaseTwo(
             }
             uk.pixelinteractor.app.reading.HandsFreeReading.Action.ASK -> {
                 background {
-                    val answer = uk.pixelinteractor.app.research.LocalBrain.answer(text, briefText, fetchedPages + store.snapshot().readingText)
+                    val answer = uk.pixelinteractor.app.research.ResearchBrief.answer(text, briefText, fetchedPages + store.snapshot().readingText)
                     main.post { say(answer) }
                 }
                 true
@@ -2446,35 +2439,6 @@ class PhaseTwo(
         return true
     }
 
-    private fun speakNano(text: String) {
-        background {
-            val contextSummary = buildString {
-                if (briefText.isNotBlank()) append("Research brief: ${briefText.take(400)}. ")
-                append(uk.pixelinteractor.app.research.SessionHandoff.contextLine())
-                val place = store.snapshot().lastPlace.ifBlank { store.snapshot().lastApp }
-                if (place.isNotBlank()) append(" Active place: $place.")
-            }
-            val outcome = uk.pixelinteractor.app.research.LocalBrain.converse(
-                text,
-                conversation.toList(),
-                contextSummary,
-                uk.pixelinteractor.app.WatsonSession.watsonInForeground
-            )
-            val rawReply = outcome.text?.takeIf { it.isNotBlank() }
-                ?: "I could not get a Gemini Nano reply. ${uk.pixelinteractor.app.research.LocalBrain.statusReport()}"
-            val action = uk.pixelinteractor.app.research.NanoActions.parse(rawReply)
-            val reply = action?.spoken?.ifBlank { rawReply } ?: rawReply
-            conversation += text to reply
-            val trimmed = uk.pixelinteractor.app.research.ConversationRoute.trimHistory(conversation)
-            conversation.clear()
-            conversation.addAll(trimmed)
-            main.post {
-                if (action != null) executeNanoAction(action)
-                else say(reply)
-            }
-        }
-    }
-
     private fun restoreWikiHandoff() {
         if (uk.pixelinteractor.app.research.SessionHandoff.current.active) return
         val raw = store.snapshot().wikiHandoff
@@ -2485,27 +2449,64 @@ class PhaseTwo(
         store.update { it.copy(wikiHandoff = uk.pixelinteractor.app.research.SessionHandoff.encode()) }
     }
 
+    private fun saveYoutubePosition() {
+        val seconds = uk.pixelinteractor.app.WatsonSession.playbackSeconds?.invoke()
+            ?: uk.pixelinteractor.app.research.YoutubeHandoff.current.seconds
+        uk.pixelinteractor.app.research.YoutubeHandoff.savePosition(seconds)
+        persistYoutubeHandoff()
+    }
+
     private fun startWikipedia(topic: String) {
+        saveYoutubePosition()
         if (topic.isBlank()) {
             awaitingWikiTopic = true
             openEmbeddedOrUrl(uk.pixelinteractor.app.research.WikipediaReader.HOME, "Wikipedia")
             say("Wikipedia is open. What topic do you want to read?")
             return
         }
-        say("Looking up $topic on Wikipedia.")
+        val clean = uk.pixelinteractor.app.research.RequestCleaner.tidyQuery(topic)
+        say("Searching Wikipedia for $clean.")
         background {
-            val article = uk.pixelinteractor.app.research.WikipediaReader.lookup(topic)
+            val candidates = uk.pixelinteractor.app.research.WikipediaReader.searchCandidates(clean)
+            main.post {
+                if (candidates.isEmpty()) {
+                    say("I could not find Wikipedia articles for $clean.")
+                    return@post
+                }
+                wikiCandidates = candidates
+                lastPickIndex = 0
+                showShortlist(
+                    candidates.map { ShortItem(it.title, it.snippet, it.url, "wikipedia") },
+                    !sandbox()
+                )
+                say(uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(candidates))
+            }
+        }
+    }
+
+    private fun openWikiCandidate(index: Int) {
+        val candidate = wikiCandidates.getOrNull(index) ?: return
+        lastPickIndex = index
+        say("Opening ${candidate.title}.")
+        background {
+            val article = uk.pixelinteractor.app.research.WikipediaReader.lookup(candidate.title)
             main.post {
                 if (article == null) {
-                    say("I could not find a Wikipedia article for $topic.")
+                    say("I could not read ${candidate.title}.")
                     return@post
                 }
                 uk.pixelinteractor.app.research.SessionHandoff.saveArticle(article)
                 persistWikiHandoff()
                 openEmbeddedOrUrl(article.url, article.title)
-                say("${article.title}. ${article.summary} Say read more, next section, or ask a question. You can also say find a lecture on YouTube.")
+                say("${article.title}. ${article.summary} Say read more, next section, previous section, or save this section.")
             }
         }
+    }
+
+    private fun previousArticleSection() {
+        val current = uk.pixelinteractor.app.research.SessionHandoff.previous()
+        persistWikiHandoff()
+        say(current.currentSection().ifBlank { "That is the start of ${current.title}." })
     }
 
     private fun readMoreArticle() {
@@ -2524,11 +2525,13 @@ class PhaseTwo(
         }
     }
 
-    private fun handoffToYoutube(spokenTopic: String) {
+    private fun searchYoutubeList(spokenTopic: String) {
         restoreWikiHandoff()
-        val query = uk.pixelinteractor.app.research.SessionHandoff.youtubeQuery(spokenTopic)
+        val query = uk.pixelinteractor.app.research.RequestCleaner.tidyQuery(
+            uk.pixelinteractor.app.research.SessionHandoff.youtubeQuery(spokenTopic)
+        )
         if (query.isBlank()) {
-            say("Say the lecture topic, or open a Wikipedia article first.")
+            say("Say the YouTube search words, or open a Wikipedia article first.")
             return
         }
         val article = uk.pixelinteractor.app.research.SessionHandoff.current
@@ -2536,25 +2539,105 @@ class PhaseTwo(
             uk.pixelinteractor.app.research.SessionHandoff.markYoutubeHandoff()
             persistWikiHandoff()
         }
-        val url = YouTubeLinks.searchUrl(query)
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val youtube = Intent(intent).setPackage("com.google.android.youtube")
-            try {
-                context.startActivity(youtube)
-            } catch (_: Exception) {
-                try {
-                    context.startActivity(Intent(intent).setPackage("com.android.chrome"))
-                } catch (_: Exception) {
-                    context.startActivity(intent)
+        say("Searching YouTube for $query.")
+        background {
+            val hits = uk.pixelinteractor.app.research.YoutubeSearch.search(query)
+            main.post {
+                if (hits.isEmpty()) {
+                    val saved = if (article.active) "Saved your place in ${article.title}. " else ""
+                    say("${saved}YouTube blocked the list fetch, opening YouTube search directly.")
+                    openEmbeddedOrUrl(YouTubeLinks.searchUrl(query), "YouTube search")
+                    return@post
                 }
+                uk.pixelinteractor.app.research.YoutubeHandoff.saveList(query, hits)
+                persistYoutubeHandoff()
+                lastPickIndex = 0
+                showShortlist(hits.map { ShortItem(it.title, it.channel, it.watchUrl(), "youtube") }, !sandbox())
+                val saved = if (article.active) "Saved your place in ${article.title}. " else ""
+                say("$saved${uk.pixelinteractor.app.research.YoutubeSearch.spokenList(hits)}")
             }
-        } catch (_: Exception) {
-            say("I could not open YouTube.")
+        }
+    }
+
+    private fun playYoutubeHit(index: Int) {
+        val hit = uk.pixelinteractor.app.research.YoutubeHandoff.current.results.getOrNull(index) ?: return
+        lastPickIndex = index
+        uk.pixelinteractor.app.research.YoutubeHandoff.play(hit, 0)
+        persistYoutubeHandoff()
+        val play = uk.pixelinteractor.app.WatsonSession.playYoutube
+        if (play != null) play(hit.id, 0) else openUrl(hit.watchUrl(), "Opening ${hit.title}.")
+        say("Playing ${hit.title}. Say back to the article to return to Wikipedia.")
+    }
+
+    private fun resumeYoutube() {
+        restoreYoutubeHandoff()
+        val state = uk.pixelinteractor.app.research.YoutubeHandoff.current
+        if (state.videoId.isBlank()) {
+            say("I have no YouTube video saved to resume.")
             return
         }
-        val saved = if (article.active) "Saved your place in ${article.title}. " else ""
-        say("${saved}Opening YouTube for $query. Say back to the article whenever you want to return.")
+        val start = uk.pixelinteractor.app.research.YoutubeHandoff.resumeStart()
+        val play = uk.pixelinteractor.app.WatsonSession.playYoutube
+        if (play != null) play(state.videoId, start) else openUrl("https://www.youtube.com/watch?v=${state.videoId}", "Opening ${state.title}.")
+        say("Resuming ${state.title} from $start seconds.")
+    }
+
+    private fun restoreYoutubeHandoff() {
+        if (uk.pixelinteractor.app.research.YoutubeHandoff.current.active) return
+        val raw = store.snapshot().youtubeHandoff
+        if (raw.isNotBlank()) uk.pixelinteractor.app.research.YoutubeHandoff.load(raw)
+    }
+
+    private fun persistYoutubeHandoff() {
+        store.update { it.copy(youtubeHandoff = uk.pixelinteractor.app.research.YoutubeHandoff.encode()) }
+    }
+
+    private fun handleResultPick(text: String): Boolean {
+        val youtubeSize = uk.pixelinteractor.app.research.YoutubeHandoff.current.results.size
+        val wikiSize = wikiCandidates.size
+        if (youtubeSize == 0 && wikiSize == 0) return false
+        val preferYoutube = uk.pixelinteractor.app.WatsonSession.embeddedOpen &&
+            uk.pixelinteractor.app.research.YoutubeHandoff.current.results.isNotEmpty() ||
+            youtubeSize > 0 && wikiSize == 0
+        val size = if (preferYoutube) youtubeSize else wikiSize
+        val index = uk.pixelinteractor.app.research.ResultPick.index(text, size, lastPickIndex) ?: return false
+        if (preferYoutube) playYoutubeHit(index) else openWikiCandidate(index)
+        return true
+    }
+
+    private fun handleBookCommand(text: String): Boolean {
+        val value = text.lowercase().trim()
+        val article = uk.pixelinteractor.app.research.SessionHandoff.current
+        return when {
+            value in setOf("save this section", "save this part", "save that") -> {
+                if (!article.active) {
+                    say("No Wikipedia section is open to save.")
+                } else {
+                    val count = wikiBook.append(article.title, "Section ${article.index + 1}", article.currentSection(), article.url)
+                    say("Saved this section. Your book now has $count ${if (count == 1) "entry" else "entries"}.")
+                }
+                true
+            }
+            value == "save the whole article" -> {
+                if (!article.active) {
+                    say("No Wikipedia article is open to save.")
+                } else {
+                    val count = wikiBook.append(article.title, "Whole article", article.sections.joinToString("\n\n"), article.url)
+                    say("Saved the whole article. Your book now has $count ${if (count == 1) "entry" else "entries"}.")
+                }
+                true
+            }
+            value in setOf("read my book", "what's in my book", "whats in my book") -> {
+                say(wikiBook.readAloud())
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun returnYoutubeRequest(text: String): Boolean {
+        val value = text.lowercase()
+        return value in setOf("back to youtube", "back to the video", "resume video")
     }
 
     private fun returnToArticle() {
@@ -2569,16 +2652,6 @@ class PhaseTwo(
         persistWikiHandoff()
         val section = article.currentSection()
         say("Back to ${article.title}, part ${article.index + 1}. $section Say read more to continue.")
-    }
-
-    private fun executeNanoAction(action: uk.pixelinteractor.app.research.NanoActions.Parsed) {
-        when (action.action) {
-            "WIKI" -> startWikipedia(action.argument)
-            "YOUTUBE" -> handoffToYoutube(action.argument)
-            "RETURN_ARTICLE" -> returnToArticle()
-            "READ_MORE" -> readMoreArticle()
-            else -> if (action.spoken.isNotBlank()) say(action.spoken)
-        }
     }
 
     private fun openEmbeddedOrUrl(url: String, title: String) {

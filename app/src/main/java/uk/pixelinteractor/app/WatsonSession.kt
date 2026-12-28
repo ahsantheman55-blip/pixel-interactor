@@ -46,6 +46,9 @@ object WatsonSession {
     @Volatile var embeddedOpen: Boolean = false
     @Volatile var forceChrome: Boolean = false
     @Volatile var embeddedPrompt: String = ""
+    var playYoutube: ((String, Int) -> Unit)? = null
+    var playbackSeconds: (() -> Int)? = null
+    var requestListenPermission: (() -> Unit)? = null
 
     @Synchronized
     fun ensure(context: Context) {
@@ -122,20 +125,26 @@ object WatsonSession {
         listener.start()
     }
 
+    fun forceListen() {
+        if (!ready) return
+        tts.stop()
+        navigator.wakeForListen()
+        listener.forceListen()
+    }
+
     private var listenFailures = 0
     private var explainedListen = false
 
     private fun explainListenFailure(context: Context, code: Int) {
-        if (uk.pixelinteractor.app.speech.SpeechErrors.isSilence(code)) return
         listenFailures++
+        if (uk.pixelinteractor.app.speech.SpeechErrors.shouldPromptRetry(code) || code == -1) {
+            speak(context, "Didn't catch that. Tap Listen and try again.")
+            return
+        }
         if (explainedListen) return
-        if (code != -1 && listenFailures < 4) return
         explainedListen = true
         val cause = uk.pixelinteractor.app.speech.SpeechErrors.humanName(code)
-        speak(
-            context,
-            "Speech recognition hit a $cause. I will keep trying. Check the microphone permission if this continues."
-        )
+        speak(context, "Speech recognition hit a $cause. Tap Listen and try again.")
     }
 
     fun speak(context: Context, text: String, interrupt: Boolean = true) {

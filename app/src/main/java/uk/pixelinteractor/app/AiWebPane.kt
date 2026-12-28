@@ -17,6 +17,9 @@ class AiWebPane(
 ) {
     var currentUrl: String = ""
         private set
+    @Volatile var playbackSeconds: Int = 0
+        private set
+    private var pollingYoutube = false
     private var pendingPrompt: String = ""
     private var announcedUrl: String = ""
     private val main = Handler(Looper.getMainLooper())
@@ -64,7 +67,35 @@ class AiWebPane(
     }
 
     fun hide() {
+        pollingYoutube = false
         webView.visibility = android.view.View.GONE
+    }
+
+    fun openYoutube(videoId: String, startSeconds: Int) {
+        pollingYoutube = true
+        pendingPrompt = ""
+        announcedUrl = ""
+        val start = startSeconds.coerceAtLeast(0)
+        currentUrl = "https://www.youtube.com/embed/$videoId?autoplay=1&start=$start&playsinline=1&enablejsapi=1"
+        webView.visibility = android.view.View.VISIBLE
+        webView.loadUrl(currentUrl)
+        pollPlayback()
+    }
+
+    private fun pollPlayback() {
+        if (!pollingYoutube) return
+        webView.evaluateJavascript(
+            """
+            (function(){
+              var v = document.querySelector('video');
+              if (v && !isNaN(v.currentTime)) return String(Math.floor(v.currentTime));
+              return '0';
+            })()
+            """.trimIndent()
+        ) { raw ->
+            playbackSeconds = decodeJs(raw).toIntOrNull() ?: playbackSeconds
+            if (pollingYoutube) main.postDelayed({ pollPlayback() }, 1000)
+        }
     }
 
     fun focusPrompt() {
