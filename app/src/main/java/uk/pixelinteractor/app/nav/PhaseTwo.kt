@@ -38,8 +38,13 @@ class PhaseTwo(
     private val say: (String) -> Unit,
     private val sandbox: () -> Boolean,
     private val showShortlist: (List<ShortItem>, Boolean) -> Unit,
-    private val openUrl: (String, String) -> Unit
+    private val openUrl: (String, String) -> Unit,
+    private val sayMore: (String) -> Unit = say
 ) {
+    private var handsFree = false
+    private var handsFreePaused = false
+    private var briefText: String = ""
+    private val fetchedPages = mutableListOf<String>()
     private val main = Handler(Looper.getMainLooper())
     var noteCapture: Boolean = false
         private set
@@ -91,6 +96,20 @@ class PhaseTwo(
 
     fun intercept(command: ParsedCommand, raw: String, service: WatsonAccessibilityService?): Boolean {
         val text = raw.ifBlank { command.argument }
+        if (command.kind == ParsedCommand.Kind.READ_SCREEN ||
+            uk.pixelinteractor.app.reading.HandsFreeReading.wantsScreenRead(text)
+        ) {
+            readScreenAloud(service)
+            return true
+        }
+        if (handsFree && handleHandsFree(text, service)) return true
+        if (briefText.isNotBlank() && (text.contains("?") || text.startsWith("what ") || text.startsWith("who ") || text.startsWith("why ") || text.startsWith("how "))) {
+            background {
+                val answer = uk.pixelinteractor.app.research.LocalBrain.answer(text, briefText, fetchedPages)
+                main.post { say(answer) }
+            }
+            return true
+        }
         if (handleCombined(text, service)) return true
         if (command.kind == ParsedCommand.Kind.LOOP_DONE) {
             sealLoop("You said done.")
@@ -112,6 +131,15 @@ class PhaseTwo(
             return handle(command, raw, service)
         }
         val pending = store.snapshot().pending
+        if (pending != null && pending.kind == "research-brief" &&
+            uk.pixelinteractor.app.reading.HandsFreeReading.wantsRead(text)
+        ) {
+            store.setPending(null)
+            val session = store.activeSession()
+            if (session != null) openAndReadFirst(session.items, pending.argument)
+            else say("I have no research source ready to read.")
+            return true
+        }
         if (pending != null && (command.kind == ParsedCommand.Kind.YES || command.kind == ParsedCommand.Kind.CONFIRM_ADVICE ||
                 text.lowercase().contains("open it") || text.lowercase() == "continue")
         ) {
@@ -293,6 +321,18 @@ class PhaseTwo(
             }
             ParsedCommand.Kind.LOOP_DONE -> {
                 sealLoop("You said done.")
+                true
+            }
+            ParsedCommand.Kind.READ_SCREEN -> {
+                readScreenAloud(service)
+                true
+            }
+            ParsedCommand.Kind.NEXT_SOURCE -> {
+                handleHandsFree("next source", service)
+                true
+            }
+            ParsedCommand.Kind.PAUSE_READING -> {
+                handleHandsFree("pause", service)
                 true
             }
             ParsedCommand.Kind.READ_NOTES -> {
@@ -690,12 +730,8 @@ class PhaseTwo(
             return true
         }
         val reading = store.snapshot()
-        if (reading.readingText.isNotBlank()) {
-            val paragraphs = paragraphs(reading.readingText)
-            val next = (reading.readingIndex + 1).coerceAtMost(paragraphs.lastIndex)
-            store.update { it.copy(readingIndex = next) }
-            say(paragraphs.getOrElse(next) { "That is the end of this saved text." })
-            return true
+        if (handsFree || reading.readingText.isNotBlank()) {
+            return nextHandsFree()
         }
         val session = store.activeSession() ?: return false
         if (session.items.isEmpty()) return false
@@ -897,9 +933,10 @@ class PhaseTwo(
                 val mode = if (sandbox()) "Sandbox mode, so this list is voice only." else "The list is at the top of the Watson screen for TalkBack."
                 val held = if (plan != null) " The plan is stored for this project. Say follow the plan, choose this one, or next one." else " Say choose this one, or next one."
                 val advice = uk.pixelinteractor.app.research.ResearchAdvisor.advise(criteria, session.items, store.snapshot().siteFeedback)
-                store.setPending(null)
-                say("$sourceNote $mode ${advice.spoken} The list is saved. You can recall it later by topic.")
-                beginLoop(session.items, criteria, WatsonAccessibilityService.instance)
+                val brief = uk.pixelinteractor.app.research.LocalBrain.brief(criteria, session.items)
+                briefText = brief
+                store.setPending(PendingAdvice("research-brief", criteria, advice.firstUrl, advice.firstTitle))
+                say("$sourceNote $mode ${advice.spoken} $brief The list is saved. Say yes to continue, or ask a question about the brief.")
             }
         }
     }
@@ -911,7 +948,9 @@ class PhaseTwo(
             items = (uk.pixelinteractor.app.research.SourceDirectories.matching(criteria, 16) + items).distinctBy { it.title.lowercase() }
             if (NetworkCheck.online(context)) {
                 val search = PageFetch.searchDuckDuckGo(criteria)
-                if (search.ok) {
+                if (!search.ok && search.error.isNotBlank()) {
+                    main.post { say(search.error + " I will use the directories and saved sources instead.") }
+                } else if (search.ok) {
                     val hits = PageFetch.parseSearchHits(search.text, 40).map {
                         ShortItem(it.first, "Found on the web. Watson will read this page.", it.second, "web")
                     }
@@ -940,11 +979,12 @@ class PhaseTwo(
             autoSaveCurated(criteria, rankedItems)
             store.update { it.copy(internalLinks = (it.internalLinks + rankedItems.map { item -> LinkNote(item.title, item.url, item.summary) }).distinctBy { link -> link.url.ifBlank { link.title } }.takeLast(5000)) }
             store.addTrail(criteria)
-            store.setPending(null)
+            val brief = uk.pixelinteractor.app.research.LocalBrain.brief(criteria, rankedItems)
+            briefText = brief
+            store.setPending(PendingAdvice("research-brief", criteria, advice.firstUrl, advice.firstTitle))
             main.post {
                 showShortlist(rankedItems, !sandbox())
-                say("$sourceNote ${advice.spoken} The full link list is kept until you ask for it.")
-                beginLoop(rankedItems, criteria, service = WatsonAccessibilityService.instance)
+                say("$sourceNote ${advice.spoken} $brief The full link list is kept until you ask for it. Say yes to continue, or ask a question about the brief.")
             }
         }
     }
@@ -962,29 +1002,30 @@ class PhaseTwo(
         background {
             for (item in candidates.take(6)) {
                 val youtube = item.url.contains("youtube.com") || item.url.contains("youtu.be")
-                val html = uk.pixelinteractor.app.reading.ReadingCore.fetchHtml(item.url)
-                val fetched = if (html.first) true to PageFetch.visibleText(html.second).take(20000) else uk.pixelinteractor.app.reading.ReadingCore.fetchReadable(item.url)
-                if (!youtube && (!fetched.first || fetched.second.length < 40)) continue
-                val salient = if (fetched.first && fetched.second.length >= 40) {
-                    uk.pixelinteractor.app.reading.ReadingCore.salient(fetched.second, topic)
-                } else {
-                    "This is a YouTube source. I can open it by link. I cannot press YouTube controls."
+                if (youtube) {
+                    main.post {
+                        say("This is a video item. ${item.title}. ${item.summary} Say play it if you want me to open it.")
+                        store.setPending(PendingAdvice("play-item", item.title, item.url, item.title))
+                    }
+                    return@background
                 }
-                store.saveReading(item.title, item.url, salient, uk.pixelinteractor.app.reading.ReadingCore.judgeMinutes(salient))
-                if (fetched.first) store.saveDownload(item.title, fetched.second.take(20000), item.url)
-                val links = if (html.first) PageFetch.extractLinks(html.second, item.url) else emptyList()
+                val article = uk.pixelinteractor.app.reading.ReadingCore.fetchArticle(item.url)
+                if (!article.ok) continue
+                store.saveReading(item.title, item.url, article.text.take(2000), uk.pixelinteractor.app.reading.ReadingCore.judgeMinutes(article.text))
+                store.saveDownload(item.title, article.text.take(20000), item.url)
+                fetchedPages += article.text.take(4000)
                 main.post {
-                    store.update { it.copy(lastOpenedUrl = item.url, startPoint = item.title, pageLinks = links.map { link -> LinkNote(link.first, link.second, "page link") }) }
-                    openUrl(item.url, "Opening ${item.title} in the browser or YouTube.")
-                    store.addNote("Opened ${item.title}. ${item.url}")
-                    val next = items.drop(1).take(3).joinToString("; ") { it.title }
-                    say("Reading the first source, ${item.title}. $salient Next choices: ${next.ifBlank { "say next one" }}.")
-                    main.postDelayed({ landAfterOpen(item) }, 1800)
+                    store.update { it.copy(lastOpenedUrl = item.url, startPoint = item.title) }
+                    store.addNote("Read ${item.title}. ${item.url}")
+                    beginHandsFree(item.title, item.url, article.text)
                 }
                 return@background
             }
             main.post {
-                say("I found websites, but I could not read the first pages. Say next one to try the next source.")
+                say("I found websites, but they returned no readable text or blocked fetching. Say open it to try the first one in the browser, or next source.")
+                candidates.firstOrNull()?.let {
+                    store.setPending(PendingAdvice("play-item", it.title, it.url, it.title))
+                }
             }
         }
     }
@@ -1699,8 +1740,8 @@ class PhaseTwo(
         if (loopStage == "discuss") {
             val pick = loopItems.firstOrNull { value.contains(it.title.lowercase().take(18)) }
                 ?: if (value.contains("first") || value.contains("yes") || value.contains("that one") || value.contains("open")) loopItems.firstOrNull() else null
-            if (pick != null) {
-                landOnItem(pick)
+            if (uk.pixelinteractor.app.reading.HandsFreeReading.wantsRead(value) || pick != null) {
+                landOnItem(pick ?: loopItems.first())
                 return true
             }
             presentPicks()
@@ -1718,15 +1759,112 @@ class PhaseTwo(
     }
 
     private fun landOnItem(item: ShortItem) {
-        loopStage = "landing"
+        loopStage = "reading"
+        val video = item.url.contains("youtube.com") || item.url.contains("youtu.be") || item.source == "youtube"
+        val audio = item.url.contains(".mp3") || item.summary.contains("podcast", true)
+        if (video || audio) {
+            say("This is a ${if (video) "video" else "audio"} item. ${item.title}. ${item.summary} Say play it if you want me to open it.")
+            store.setPending(PendingAdvice("play-item", item.title, item.url, item.title))
+            return
+        }
         if (item.url.startsWith("http")) {
-            openUrl(item.url, "Taking you to ${item.title}.")
-            store.update { it.copy(lastOpenedUrl = item.url, startPoint = item.title) }
-            main.postDelayed({ landAfterOpen(item) }, 1800)
+            openAndReadFirst(listOf(item) + loopItems.filter { it.url != item.url }, item.title)
         } else {
             beginReading(item.title, item.summary)
             sealLoop("A key passage has been read.")
         }
+    }
+
+    fun readScreenAloud(service: WatsonAccessibilityService?) {
+        val text = service?.articleTextFromScreen().orEmpty()
+        if (text.length < 40) {
+            say("I could not collect enough article text from this screen. Browser bars and menus were left out. Say open it if you want the page in the browser.")
+            return
+        }
+        beginHandsFree(service?.currentPlace() ?: "this page", "", text)
+    }
+
+    private fun startHandsFreeRead(item: ShortItem) {
+        if (!NetworkCheck.online(context)) {
+            say("There is no network, so I cannot fetch ${item.title}. Say open it if you want the browser.")
+            return
+        }
+        say("I am fetching the cleaned article for ${item.title}. I will read it here, without opening the browser unless you ask.")
+        background {
+            val article = uk.pixelinteractor.app.reading.ReadingCore.fetchArticle(item.url)
+            main.post {
+                if (!article.ok) {
+                    say("${article.reason} I can open ${item.title} in the browser if you say open it.")
+                    store.setPending(PendingAdvice("play-item", item.title, item.url, item.title))
+                    return@post
+                }
+                fetchedPages += article.text.take(4000)
+                store.saveReading(item.title, item.url, article.text.take(2000), uk.pixelinteractor.app.reading.ReadingCore.judgeMinutes(article.text))
+                store.saveDownload(item.title, article.text.take(20000), item.url)
+                beginHandsFree(item.title, item.url, article.text)
+            }
+        }
+    }
+
+    private fun beginHandsFree(title: String, url: String, text: String) {
+        handsFree = true
+        handsFreePaused = false
+        store.update { it.copy(readingTitle = title, readingText = text, readingIndex = 0, lastOpenedUrl = url.ifBlank { it.lastOpenedUrl }, startPoint = title) }
+        val parts = paragraphs(text)
+        say("Reading $title, hands-free. ${parts.firstOrNull() ?: text.take(400)}")
+        sayMore("Say next or keep reading to continue, next source to skip, pause to stop, or ask a question about what I read.")
+    }
+
+    private fun handleHandsFree(text: String, service: WatsonAccessibilityService?): Boolean {
+        return when (uk.pixelinteractor.app.reading.HandsFreeReading.actionFor(text)) {
+            uk.pixelinteractor.app.reading.HandsFreeReading.Action.PAUSE -> {
+                handsFreePaused = true
+                say("Paused. Say keep reading when you want more.")
+                true
+            }
+            uk.pixelinteractor.app.reading.HandsFreeReading.Action.CONTINUE -> {
+                handsFreePaused = false
+                nextHandsFree()
+                true
+            }
+            uk.pixelinteractor.app.reading.HandsFreeReading.Action.SKIP_SOURCE -> {
+                handsFree = false
+                val next = loopItems.drop(1).firstOrNull()
+                if (next != null) {
+                    loopItems = loopItems.drop(1)
+                    landOnItem(next)
+                } else say("There is no next source.")
+                true
+            }
+            uk.pixelinteractor.app.reading.HandsFreeReading.Action.OPEN -> {
+                val url = store.snapshot().lastOpenedUrl
+                if (url.isNotBlank()) openUrl(url, "Opening it in the browser.")
+                else say("I have no address to open.")
+                true
+            }
+            uk.pixelinteractor.app.reading.HandsFreeReading.Action.ASK -> {
+                background {
+                    val answer = uk.pixelinteractor.app.research.LocalBrain.answer(text, briefText, fetchedPages + store.snapshot().readingText)
+                    main.post { say(answer) }
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun nextHandsFree(): Boolean {
+        val state = store.snapshot()
+        val parts = paragraphs(state.readingText)
+        if (parts.isEmpty()) return false
+        val next = state.readingIndex + 1
+        if (next > parts.lastIndex) {
+            say("That is the end of this article. Say next source, or done.")
+            return true
+        }
+        store.update { it.copy(readingIndex = next) }
+        sayMore(parts[next])
+        return true
     }
 
     private fun landAfterOpen(item: ShortItem) {
@@ -1827,10 +1965,14 @@ class PhaseTwo(
     private fun executePending(pending: PendingAdvice, service: WatsonAccessibilityService?) {
         store.setPending(null)
         when (pending.kind) {
-            "open-research" -> {
+            "open-research", "research-brief" -> {
                 val session = store.activeSession()
                 if (session != null) beginLoop(session.items, pending.argument, service)
                 else say("I have no research choice ready to open.")
+            }
+            "play-item" -> {
+                if (pending.url.isNotBlank()) openUrl(pending.url, "Opening ${pending.title}.")
+                else say("I have no address to open.")
             }
             ParsedCommand.Kind.APP_SWITCHER.name -> {
                 if (service == null) say(needService())

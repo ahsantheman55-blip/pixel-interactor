@@ -340,4 +340,77 @@ class CommandParserTest {
         assertEquals(false, planReply.first.ok)
         assertEquals(null, planReply.second)
     }
+
+    @Test
+    fun watson070ReadingAndBrief() {
+        val html = """
+            <html><head><title>Pottery</title><style>.x{}</style><script>alert(1)</script></head>
+            <body>
+              <nav>Home About Contact</nav>
+              <header>Site header</header>
+              <div class="cookie-banner">Accept cookies</div>
+              <article>
+                <h1>Early pottery</h1>
+                <p>The earliest pottery was made by firing clay vessels for storing food.</p>
+                <p>Archaeologists compare sherds from several sites before dating a find.</p>
+              </article>
+              <footer>Footer links</footer>
+              <aside class="sidebar">Sidebar junk</aside>
+            </body></html>
+        """.trimIndent()
+        val article = uk.pixelinteractor.app.net.HtmlDeclutter.extract(html, "https://example.org/pottery")
+        assertTrue(article.ok)
+        assertTrue(article.text.contains("earliest pottery"))
+        assertTrue(!article.text.contains("Accept cookies"))
+        assertTrue(!article.text.contains("Sidebar junk"))
+        assertTrue(!article.text.contains("alert"))
+        assertTrue(!article.text.contains("Home About Contact"))
+        val blocked = uk.pixelinteractor.app.net.HtmlDeclutter.extract(
+            "<html><body>Unfortunately, bots use DuckDuckGo too. anomaly-modal</body></html>"
+        )
+        assertTrue(!blocked.ok)
+        assertTrue(blocked.reason.contains("DuckDuckGo"))
+        val groups = uk.pixelinteractor.app.research.ResearchBrief.group(
+            listOf(
+                ShortItem("JSTOR pottery", "Scholarly", "https://www.jstor.org/", "academic"),
+                ShortItem("A podcast", "History podcast", "https://example.org/show.mp3", "audio"),
+                ShortItem("A film", "YouTube", "https://www.youtube.com/watch?v=abcdefghijk", "youtube")
+            )
+        )
+        assertEquals(1, groups.websites.size)
+        assertEquals(1, groups.audio.size)
+        assertEquals(1, groups.video.size)
+        val brief = uk.pixelinteractor.app.research.ResearchBrief.spoken("pottery", groups.websites + groups.audio + groups.video)
+        assertTrue(brief.contains("Websites"))
+        assertTrue(brief.contains("Audio"))
+        assertTrue(brief.contains("Video"))
+        val answer = uk.pixelinteractor.app.research.ResearchBrief.answer(
+            "What was the earliest pottery used for?",
+            brief,
+            listOf(article.text)
+        )
+        assertTrue(answer.contains("storing food") || answer.contains("pottery"))
+        assertEquals(
+            uk.pixelinteractor.app.reading.HandsFreeReading.Action.CONTINUE,
+            uk.pixelinteractor.app.reading.HandsFreeReading.actionFor("keep reading")
+        )
+        assertTrue(uk.pixelinteractor.app.reading.HandsFreeReading.wantsRead("read the first one"))
+        assertTrue(uk.pixelinteractor.app.reading.HandsFreeReading.wantsScreenRead("read this page"))
+        assertEquals(ParsedCommand.Kind.READ_SCREEN, CommandParser.parse("read this page").kind)
+        val long = (1..80).joinToString(" ") { "This is sentence number $it about pottery and firing clay." }
+        assertTrue(long.length > 1400)
+        val chunks = uk.pixelinteractor.app.speech.SpeechChunks.split(long)
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length <= 420 })
+        assertEquals(long.replace(Regex("\\s+"), " ").trim(), chunks.joinToString(" "))
+        val phaseTwoFile = listOf(
+            java.io.File("src/main/java/uk/pixelinteractor/app/nav/PhaseTwo.kt"),
+            java.io.File("app/src/main/java/uk/pixelinteractor/app/nav/PhaseTwo.kt")
+        ).first { it.exists() }
+        val phaseTwo = phaseTwoFile.readText()
+        assertTrue(phaseTwo.contains("openAndReadFirst("))
+        assertTrue(phaseTwo.contains("beginHandsFree"))
+        assertTrue(phaseTwo.contains("research-brief"))
+        assertTrue(!phaseTwo.contains("openUrl(item.url, \"Taking you to"))
+    }
 }

@@ -28,9 +28,20 @@ object ReadingCore {
 
     fun fetchReadable(url: String): Pair<Boolean, String> {
         val fetched = PageFetch.get(url)
-        if (!fetched.ok) return false to fetched.error
-        return true to PageFetch.visibleText(fetched.text).take(20000)
+        if (!fetched.ok) return false to fetched.error.ifBlank { "The site returned no readable text." }
+        val article = PageFetch.extractArticle(fetched.text, url)
+        if (!article.ok) return false to article.reason
+        return true to article.text.take(20000)
     }
+
+    fun fetchArticle(url: String): HtmlFetch {
+        val fetched = PageFetch.get(url)
+        if (!fetched.ok) return HtmlFetch(false, "", emptyList(), fetched.error.ifBlank { "The site returned no readable text." })
+        val article = PageFetch.extractArticle(fetched.text, url)
+        return HtmlFetch(article.ok, article.text, article.paragraphs, article.reason)
+    }
+
+    data class HtmlFetch(val ok: Boolean, val text: String, val paragraphs: List<String>, val reason: String)
 
     fun fetchHtml(url: String): Pair<Boolean, String> {
         val fetched = PageFetch.get(url)

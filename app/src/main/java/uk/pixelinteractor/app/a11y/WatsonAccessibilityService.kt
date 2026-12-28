@@ -41,10 +41,16 @@ class WatsonAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
-        try {
-            val listen = Intent(this, uk.pixelinteractor.app.listen.ListenService::class.java)
-            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(listen) else startService(listen)
-        } catch (_: Exception) {
+        val mic = androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (mic) {
+            try {
+                val listen = Intent(this, uk.pixelinteractor.app.listen.ListenService::class.java)
+                if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(listen) else startService(listen)
+            } catch (_: Exception) {
+            }
         }
         uk.pixelinteractor.app.WatsonSession.ensure(this)
         onAppChanged = { pkg ->
@@ -340,7 +346,19 @@ class WatsonAccessibilityService : AccessibilityService() {
     }
 
     fun visibleText(): String {
-        return nodes().map { it.label }.filter { it.length > 2 }.distinct().take(40).joinToString("\n")
+        return nodes().map { it.label }.filter { it.length > 2 }.distinct().joinToString("\n")
+    }
+
+    fun articleTextFromScreen(): String {
+        val chrome = listOf(
+            "chrome", "address bar", "search or type", "tab", "tabs", "menu", "more options",
+            "home", "back", "forward", "refresh", "bookmark", "download", "share",
+            "google search", "url", "http", "www.", "navigate", "toolbar"
+        )
+        val labels = nodes().map { it.label.trim() }.filter { label ->
+            label.length > 28 && chrome.none { label.lowercase().contains(it) && label.length < 80 }
+        }.distinct()
+        return labels.joinToString("\n\n")
     }
 
     fun fillKnownFields(details: KnownDetails): FillResult {

@@ -67,7 +67,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         requestNeededPermissions()
-        applyAwake(true)
+        if (hasMic()) {
+            applyAwake(true)
+        } else {
+            setStatus("Microphone permission is needed for voice commands.")
+        }
         tryRaiseSpeech()
         scheduleStayNudge()
     }
@@ -88,7 +92,7 @@ class MainActivity : AppCompatActivity() {
         WatsonSession.ensure(this)
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
-        if (WatsonSession.navigator.awake) {
+        if (WatsonSession.navigator.awake && hasMic()) {
             applyAwake(true)
             if (!greeted && hasMic()) {
                 greeted = true
@@ -120,8 +124,10 @@ class MainActivity : AppCompatActivity() {
     private fun applyAwake(awake: Boolean) {
         if (awake) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            ContextCompat.startForegroundService(this, Intent(this, ListenService::class.java))
-            WatsonSession.maybeListen()
+            if (hasMic()) {
+                ContextCompat.startForegroundService(this, Intent(this, ListenService::class.java))
+                WatsonSession.maybeListen()
+            }
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             WatsonSession.listener.stop()
@@ -163,13 +169,7 @@ class MainActivity : AppCompatActivity() {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
         } catch (_: Exception) {
         }
-        try {
-            val accessMax = audio.getStreamMaxVolume(AudioManager.STREAM_ACCESSIBILITY)
-            val lowered = (accessMax / 3).coerceAtLeast(0)
-            audio.setStreamVolume(AudioManager.STREAM_ACCESSIBILITY, lowered, 0)
-        } catch (_: Exception) {
-            setStatus("Android refused to lower TalkBack volume. Watson speech is still on.")
-        }
+        // Leave TalkBack's accessibility volume alone. Watson speaks on the media stream.
     }
 
     private fun requestNeededPermissions() {
@@ -191,6 +191,7 @@ class MainActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (hasMic() && WatsonSession.navigator.awake) {
+            applyAwake(true)
             greeted = true
             WatsonSession.navigator.greet()
         } else {

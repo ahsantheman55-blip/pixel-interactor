@@ -1,10 +1,10 @@
-# Watson 0.6.1
+# Watson 0.7.0
 
 Watson is the voice navigator for your Pixel. It is not a screen reader. The full screen reader is a future request and is not in this app.
 
 Application id: `uk.pixelinteractor.app`  
-Version: `0.6.1`  
-Debug APK: `watson-0.6.1-debug.apk`
+Version: `0.7.0`  
+Debug APK: `watson-0.7.0-debug.apk`
 
 This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots, and the accessibility actions need a check on the Pixel.
 
@@ -34,6 +34,7 @@ This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots,
 - **Judged shortlists** and a research companion, with the list at the top of the screen when TalkBack is on, and voice-only in sandbox.
 - **Modes and advise-first actions.** Say quiet mode for musing, music, and reading. Say interactive mode when Watson should act. In interactive mode, deep research and phone or app actions look around, compare, advise, and wait for yes before opening or acting.
 - **Deployment loops.** After advice, Watson presents a curated list, asks where you want to go, narrows by lane and category, discusses the best picks, and lands on the chosen screen. Loops can start while another app is in front. Say done to seal a loop.
+- **Research-Friend and hands-free reading.** Watson builds a brief grouped into websites, audio, and video. Website sources are cleaned and read aloud inside Watson. Say read this page for the screen in front of you. Gemini Nano is used on-device when available.
 - **Grok stays optional.** Default research uses onboard reasoning. Say ask Grok to force a call if a key is saved. The API key is not in the app. If there is no key, no network, or Grok fails, Watson speaks its local thinking steps, then gives advice. After you say yes, research opens and reads the first source when a network is present. The model name is `grok-4.7`.
 - **Offline tracking and deeper local reasoning** of the day, enjoyment, habits, lists, and plans. Local thinking uses the event log (launch, navigation, deliberate settings changes) and the cleaned journal (deliberate notes, bookmarks, saved items, and research points). Heard speech and Watson's own replies are not journal content. What's the plan works for the phone and apps, not only websites. Off-topic talk gets a way back. Guesses are written silently in notes and spoken only when really important. This needs no network or Grok key, and it is not a huge on-device language model.
 - **Offline memory** across days and weeks: lists, notes, plans, journal, and conversation. Say where do things stand, this week, recall the pottery list, or where does the pottery project stand. This is stored recall, not Grok-style reasoning. Limits: 80 lists, 400 notes, 400 journal entries, 400 spoken turns, 40 sessions, 20 plans, 30 downloads, 200 saved items.
@@ -43,7 +44,7 @@ This build was not tested on your phone. Speech, TalkBack, YouTube, screenshots,
 
 ## How to install
 
-1. Copy `watson-0.6.1-debug.apk` to the phone.
+1. Copy `watson-0.7.0-debug.apk` to the phone.
 2. Open the file. Allow install from this source if Android asks. This updates the installed `uk.pixelinteractor.app` if that is the package already on the phone.
 3. Open Watson. Allow the microphone, and notifications if Android asks.
 4. For app switcher, page mapping, form filling, acrobat jumps, screenshots, home-page swipes, and 5 percent jumps: Settings, Accessibility, Watson navigator. Turn it on yourself.

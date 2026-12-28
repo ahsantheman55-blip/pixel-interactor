@@ -61,10 +61,11 @@ object WatsonSession {
             context = app,
             store = store,
             tts = tts,
-            say = { text -> main.post { speak(app, text) } },
+            say = { text -> main.post { speak(app, text, interrupt = true) } },
             sandbox = { navigator.sandbox || TalkBackState.sandboxLikely(app) },
             showShortlist = { items, visible -> main.post { shortlistSink?.invoke(items, visible) } },
-            openUrl = { url, spoken -> main.post { openUrl(app, url, spoken) } }
+            openUrl = { url, spoken -> main.post { openUrl(app, url, spoken) } },
+            sayMore = { text -> main.post { speak(app, text, interrupt = false) } }
         )
         phaseTwo = createdPhase
         navigator = Navigator(
@@ -80,7 +81,13 @@ object WatsonSession {
         )
         listener = VoiceListener(
             context = app,
-            onHeard = { heard -> main.post { navigator.onHeard(heard) } },
+            onHeard = { heard ->
+                main.post {
+                    tts.stop()
+                    navigator.onHeard(heard)
+                }
+            },
+            onFailed = { code -> main.post { explainListenFailure(app, code) } },
             canListen = { navigator.awake && !tts.speaking }
         )
         WatsonAccessibilityService.instance?.onAppChanged = { pkg ->
@@ -98,15 +105,29 @@ object WatsonSession {
         listener.start()
     }
 
-    fun speak(context: Context, text: String) {
+    private var listenFailures = 0
+    private var explainedListen = false
+
+    private fun explainListenFailure(context: Context, code: Int) {
+        listenFailures++
+        if (explainedListen) return
+        if (code != -1 && listenFailures < 4) return
+        explainedListen = true
+        speak(
+            context,
+            "Speech recognition is unavailable or keeps failing. Check the microphone permission and the Google speech service. I will keep trying, but I may not hear you until that is working."
+        )
+    }
+
+    fun speak(context: Context, text: String, interrupt: Boolean = true) {
         val spoken = if (navigator.sandbox) {
             text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
         } else text
         statusSink?.invoke(spoken)
         val music = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive
         val quiet = store.snapshot().watsonMode == "quiet" || store.snapshot().watsonMode == "continuous"
-        val voiced = if (quiet && music) spoken.substringBefore(". ").ifBlank { spoken }.take(180) else spoken
-        tts.speak(voiced)
+        val voiced = if (quiet && music && spoken.length < 220) spoken.substringBefore(". ").ifBlank { spoken } else spoken
+        tts.speakChunks(uk.pixelinteractor.app.speech.SpeechChunks.split(voiced), interrupt)
     }
 
     fun openUrl(context: Context, url: String, spoken: String) {

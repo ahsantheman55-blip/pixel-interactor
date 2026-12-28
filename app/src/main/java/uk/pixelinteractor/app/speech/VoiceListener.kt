@@ -25,7 +25,7 @@ class VoiceListener(
     fun start() {
         main.post {
             if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-                onFailed(SpeechRecognizer.ERROR_CLIENT)
+                onFailed(-1)
                 return@post
             }
             if (recognizer == null) {

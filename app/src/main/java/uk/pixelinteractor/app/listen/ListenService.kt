@@ -30,7 +30,14 @@ class ListenService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                startInForeground()
+                if (!hasMic()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (!startInForeground()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 holdWake()
                 WatsonSession.ensure(this)
                 WatsonSession.maybeListen()
@@ -44,7 +51,23 @@ class ListenService : Service() {
         super.onDestroy()
     }
 
-    private fun startInForeground() {
+    private fun hasMic(): Boolean {
+        return androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun startInForeground(): Boolean {
+        return try {
+            startInForegroundNow()
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun startInForegroundNow() {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(CHANNEL, getString(R.string.listen_channel), NotificationManager.IMPORTANCE_LOW)
         manager.createNotificationChannel(channel)

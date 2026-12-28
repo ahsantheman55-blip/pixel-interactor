@@ -224,6 +224,10 @@ class Navigator(
             ParsedCommand.Kind.READ_ONLY -> {
                 if (command.argument.contains("journal") || command.argument.contains("journey")) {
                     phaseTwo?.handle(ParsedCommand(ParsedCommand.Kind.DAY_JOURNAL), raw, service)
+                } else if (uk.pixelinteractor.app.reading.HandsFreeReading.wantsScreenRead(raw.ifBlank { command.argument }) ||
+                    command.argument.contains("this page") || command.argument.contains("on screen")
+                ) {
+                    phaseTwo?.readScreenAloud(service)
                 } else if (service == null) needService()
                 else say(service.readOnly(command.argument))
             }
@@ -566,7 +570,7 @@ class Navigator(
         } catch (_: Exception) {
             false
         }
-        val voiced = if (continuous && music) spoken.substringBefore(". ").ifBlank { spoken }.take(180) else spoken.take(1400)
-        tts.speak(voiced)
+        val voiced = if (continuous && music && spoken.length < 220) spoken.substringBefore(". ").ifBlank { spoken } else spoken
+        tts.speakChunks(uk.pixelinteractor.app.speech.SpeechChunks.split(voiced), interrupt = true)
     }
 }

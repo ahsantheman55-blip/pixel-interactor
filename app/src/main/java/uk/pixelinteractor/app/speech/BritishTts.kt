@@ -19,6 +19,7 @@ class BritishTts(context: Context, private val onIdle: () -> Unit) : TextToSpeec
     var lastSpoken: String = ""
         private set
     private var pending: String? = null
+    private var queued: Int = 0
 
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) return
@@ -41,14 +42,20 @@ class BritishTts(context: Context, private val onIdle: () -> Unit) : TextToSpeec
             }
 
             override fun onDone(utteranceId: String?) {
-                speaking = false
-                onIdle()
+                queued = (queued - 1).coerceAtLeast(0)
+                if (queued == 0) {
+                    speaking = false
+                    onIdle()
+                }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                speaking = false
-                onIdle()
+                queued = (queued - 1).coerceAtLeast(0)
+                if (queued == 0) {
+                    speaking = false
+                    onIdle()
+                }
             }
         })
         ready = true
@@ -59,17 +66,27 @@ class BritishTts(context: Context, private val onIdle: () -> Unit) : TextToSpeec
     }
 
     fun speak(text: String, flush: Boolean = true) {
-        lastSpoken = text
+        lastSpoken = if (flush || lastSpoken.isBlank()) text else "$lastSpoken $text"
         if (!ready) {
             pending = text
             return
         }
+        if (flush) queued = 1 else queued += 1
+        speaking = true
         val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         tts.speak(text, mode, null, UUID.randomUUID().toString())
     }
 
+    fun speakChunks(chunks: List<String>, interrupt: Boolean = true) {
+        if (chunks.isEmpty()) return
+        chunks.forEachIndexed { index, chunk ->
+            speak(chunk, flush = interrupt && index == 0)
+        }
+    }
+
     fun stop() {
         tts.stop()
+        queued = 0
         speaking = false
     }
 

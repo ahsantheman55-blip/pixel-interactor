@@ -133,6 +133,9 @@ data class ParsedCommand(
         SONG_LIST,
         CONFIRM_ADVICE,
         SOURCE_DIRECTORY,
+        READ_SCREEN,
+        NEXT_SOURCE,
+        PAUSE_READING,
         LOOP_DONE,
         MAKE_PLAN,
         LIGHT_RESEARCH,
@@ -371,8 +374,15 @@ object CommandParser {
                 return ParsedCommand(ParsedCommand.Kind.FILM_LIST)
             "song list", "my song list" ->
                 return ParsedCommand(ParsedCommand.Kind.SONG_LIST)
-            "open it", "go ahead", "open the first one", "continue with that" ->
+            "open it", "go ahead", "open the first one", "continue with that",
+            "read it", "read the first one", "start reading" ->
                 return ParsedCommand(ParsedCommand.Kind.CONFIRM_ADVICE)
+            "read this page", "read what's on screen", "read whats on screen",
+            "read what is on screen", "read the page" ->
+                return ParsedCommand(ParsedCommand.Kind.READ_SCREEN)
+            "keep reading", "continue reading" -> return ParsedCommand(ParsedCommand.Kind.NEXT_ONE)
+            "next source", "skip this source" -> return ParsedCommand(ParsedCommand.Kind.NEXT_SOURCE)
+            "stop reading", "pause reading", "pause" -> return ParsedCommand(ParsedCommand.Kind.PAUSE_READING)
             "academic directory", "youtube directory", "source directory", "source directories" ->
                 return ParsedCommand(ParsedCommand.Kind.SOURCE_DIRECTORY, text)
             "where was i", "where was I" -> return ParsedCommand(ParsedCommand.Kind.WHERE_WAS_I)
@@ -554,6 +564,16 @@ object CommandParser {
         if (text.startsWith("tap ") || text.startsWith("open ") || text.startsWith("click ")) {
             val name = text.substringAfter(' ').trim()
             if (name.isNotEmpty()) return ParsedCommand(ParsedCommand.Kind.TAP, name)
+        }
+        if (text.contains("read this page") || text.contains("read what's on screen") ||
+            text.contains("read whats on screen") || text.contains("read what is on screen")
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.READ_SCREEN)
+        }
+        if (text.startsWith("let's build a brief") || text.startsWith("lets build a brief") ||
+            text.startsWith("build a brief") || text.startsWith("can we explore") || text.startsWith("let's explore")
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
         }
         if (text.startsWith("read only ") || text.startsWith("read ")) {
             val topic = text.removePrefix("read only ").removePrefix("read ").trim()
