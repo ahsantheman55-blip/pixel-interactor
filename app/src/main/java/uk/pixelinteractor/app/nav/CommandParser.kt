@@ -139,6 +139,12 @@ data class ParsedCommand(
         LOOP_DONE,
         MAKE_PLAN,
         LIGHT_RESEARCH,
+        MULTI_AI_START,
+        MULTI_AI_CONFIG,
+        MULTI_AI_CAPTURE,
+        MULTI_AI_COMPARE,
+        MULTI_AI_SHUFFLE,
+        MULTI_AI_WHAT,
         UNKNOWN
     }
 }
@@ -383,6 +389,12 @@ object CommandParser {
             "keep reading", "continue reading" -> return ParsedCommand(ParsedCommand.Kind.NEXT_ONE)
             "next source", "skip this source" -> return ParsedCommand(ParsedCommand.Kind.NEXT_SOURCE)
             "stop reading", "pause reading", "pause" -> return ParsedCommand(ParsedCommand.Kind.PAUSE_READING)
+            "capture", "got it", "collect that", "next ai", "next AI" ->
+                return ParsedCommand(ParsedCommand.Kind.MULTI_AI_CAPTURE)
+            "compare them", "compare the ais", "compare the answers" ->
+                return ParsedCommand(ParsedCommand.Kind.MULTI_AI_COMPARE)
+            "shuffle", "shuffle answers", "shuffle the answers", "next answer" ->
+                return ParsedCommand(ParsedCommand.Kind.MULTI_AI_SHUFFLE)
             "academic directory", "youtube directory", "source directory", "source directories" ->
                 return ParsedCommand(ParsedCommand.Kind.SOURCE_DIRECTORY, text)
             "where was i", "where was I" -> return ParsedCommand(ParsedCommand.Kind.WHERE_WAS_I)
@@ -534,6 +546,18 @@ object CommandParser {
         ) {
             return ParsedCommand(ParsedCommand.Kind.RESEARCH, text)
         }
+        if (text.startsWith("start multi-ai research on ") || text.startsWith("start multi ai research on ") ||
+            text.startsWith("ask the ais about ") || text.startsWith("ask the ai about ")
+        ) {
+            val topic = if (text.contains(" about ")) text.substringAfter(" about ").trim() else text.substringAfter(" on ").trim()
+            return ParsedCommand(ParsedCommand.Kind.MULTI_AI_START, topic.ifBlank { text })
+        }
+        if (text.startsWith("use ") && (text.contains("claude") || text.contains("chatgpt") || text.contains("grok") || text.contains("perplexity") || text.contains("gemini")) ||
+            text.startsWith("skip ") && (text.contains("claude") || text.contains("chatgpt") || text.contains("grok") || text.contains("perplexity") || text.contains("gemini")) ||
+            text.startsWith("use 3") || text.startsWith("use 4") || text.startsWith("use 5")
+        ) {
+            return ParsedCommand(ParsedCommand.Kind.MULTI_AI_CONFIG, text)
+        }
         if (uk.pixelinteractor.app.research.ResearchPhrases.looksLikeResearch(text) &&
             !text.startsWith("tap ") && !text.startsWith("click ")
         ) {
@@ -569,6 +593,9 @@ object CommandParser {
             text.contains("read whats on screen") || text.contains("read what is on screen")
         ) {
             return ParsedCommand(ParsedCommand.Kind.READ_SCREEN)
+        }
+        if (text.startsWith("what did ") && text.contains(" say")) {
+            return ParsedCommand(ParsedCommand.Kind.MULTI_AI_WHAT, text)
         }
         if (text.startsWith("let's build a brief") || text.startsWith("lets build a brief") ||
             text.startsWith("build a brief") || text.startsWith("can we explore") || text.startsWith("let's explore")

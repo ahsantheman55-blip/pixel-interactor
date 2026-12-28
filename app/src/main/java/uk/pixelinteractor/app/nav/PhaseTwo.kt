@@ -45,6 +45,7 @@ class PhaseTwo(
     private var handsFreePaused = false
     private var briefText: String = ""
     private val fetchedPages = mutableListOf<String>()
+    private val multiAi = uk.pixelinteractor.app.research.MultiAiLoop()
     private val main = Handler(Looper.getMainLooper())
     var noteCapture: Boolean = false
         private set
@@ -96,6 +97,24 @@ class PhaseTwo(
 
     fun intercept(command: ParsedCommand, raw: String, service: WatsonAccessibilityService?): Boolean {
         val text = raw.ifBlank { command.argument }
+        if (command.kind == ParsedCommand.Kind.MULTI_AI_CONFIG) {
+            multiAi.configure(text)
+            say(uk.pixelinteractor.app.research.AiShortlist.spoken(multiAi.sites))
+            return true
+        }
+        if (command.kind == ParsedCommand.Kind.MULTI_AI_START) {
+            startMultiAi(command.argument.ifBlank { text })
+            return true
+        }
+        if (text.lowercase().contains("open in chrome")) {
+            uk.pixelinteractor.app.WatsonSession.forceChrome = true
+            uk.pixelinteractor.app.WatsonSession.hideEmbedded?.invoke()
+            fallbackAiToChrome(multiAi.current()?.url.orEmpty())
+            return true
+        }
+        if (multiAi.stage != uk.pixelinteractor.app.research.MultiAiLoop.Stage.IDLE && handleMultiAi(command, text, service)) {
+            return true
+        }
         if (command.kind == ParsedCommand.Kind.READ_SCREEN ||
             uk.pixelinteractor.app.reading.HandsFreeReading.wantsScreenRead(text)
         ) {
@@ -333,6 +352,20 @@ class PhaseTwo(
             }
             ParsedCommand.Kind.PAUSE_READING -> {
                 handleHandsFree("pause", service)
+                true
+            }
+            ParsedCommand.Kind.MULTI_AI_START -> {
+                startMultiAi(command.argument.ifBlank { raw })
+                true
+            }
+            ParsedCommand.Kind.MULTI_AI_CONFIG -> {
+                multiAi.configure(command.argument.ifBlank { raw })
+                say(uk.pixelinteractor.app.research.AiShortlist.spoken(multiAi.sites))
+                true
+            }
+            ParsedCommand.Kind.MULTI_AI_CAPTURE, ParsedCommand.Kind.MULTI_AI_COMPARE,
+            ParsedCommand.Kind.MULTI_AI_SHUFFLE, ParsedCommand.Kind.MULTI_AI_WHAT -> {
+                handleMultiAi(command, raw, service)
                 true
             }
             ParsedCommand.Kind.READ_NOTES -> {
@@ -1685,6 +1718,185 @@ class PhaseTwo(
 
     private fun paragraphs(text: String): List<String> {
         return text.split(Regex("\\n+")).map { it.trim() }.filter { it.length > 20 }.ifEmpty { listOf(text.take(400)) }
+    }
+
+    private fun startMultiAi(topic: String) {
+        if (ModeGate.isContinuous(store.snapshot().watsonMode)) {
+            say("This is quiet mode. Say interactive mode before multi-AI research.")
+            return
+        }
+        say(multiAi.start(topic.ifBlank { "this topic" }))
+    }
+
+    private fun handleMultiAi(command: ParsedCommand, text: String, service: WatsonAccessibilityService?): Boolean {
+        val value = text.lowercase()
+        when (multiAi.stage) {
+            uk.pixelinteractor.app.research.MultiAiLoop.Stage.INTERVIEW -> {
+                say(multiAi.answerInterview(text))
+                if (multiAi.stage == uk.pixelinteractor.app.research.MultiAiLoop.Stage.CONFIRM) {
+                    background {
+                        val shaped = uk.pixelinteractor.app.research.LocalBrain.shapePrompt(
+                            multiAi.topic,
+                            multiAi.interviewAnswers,
+                            uk.pixelinteractor.app.WatsonSession.watsonInForeground
+                        )
+                        main.post {
+                            multiAi.confirmPrompt(shaped.text)
+                            say("I shaped the question as: ${multiAi.shapedPrompt}. Say yes to copy it and open ${multiAi.current()?.name}.")
+                        }
+                    }
+                }
+                return true
+            }
+            uk.pixelinteractor.app.research.MultiAiLoop.Stage.CONFIRM -> {
+                if (command.kind == ParsedCommand.Kind.YES || command.kind == ParsedCommand.Kind.CONFIRM_ADVICE || value.contains("yes")) {
+                    copyPromptAndOpen(service)
+                    return true
+                }
+                multiAi.confirmPrompt(text)
+                say("Updated question: ${multiAi.shapedPrompt}. Say yes to copy it and open ${multiAi.current()?.name}.")
+                return true
+            }
+            uk.pixelinteractor.app.research.MultiAiLoop.Stage.AWAIT_CAPTURE,
+            uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF -> {
+                if (command.kind == ParsedCommand.Kind.MULTI_AI_CAPTURE || value.contains("capture") || value.contains("got it") || value.contains("collect that") || value.contains("next ai")) {
+                    captureCurrentAi(service)
+                    return true
+                }
+            }
+            else -> {}
+        }
+        if (command.kind == ParsedCommand.Kind.MULTI_AI_COMPARE || value.contains("compare")) {
+            compareMultiAi()
+            return true
+        }
+        if (command.kind == ParsedCommand.Kind.MULTI_AI_SHUFFLE || value.contains("shuffle") || value == "next answer") {
+            say(multiAi.shuffle())
+            return true
+        }
+        if (command.kind == ParsedCommand.Kind.MULTI_AI_WHAT || value.startsWith("what did ")) {
+            say(multiAi.whatDid(text))
+            return true
+        }
+        return multiAi.stage != uk.pixelinteractor.app.research.MultiAiLoop.Stage.IDLE &&
+            multiAi.stage != uk.pixelinteractor.app.research.MultiAiLoop.Stage.COMPARE
+    }
+
+    private fun copyPromptAndOpen(service: WatsonAccessibilityService?) {
+        val prompt = multiAi.confirmPrompt()
+        try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Watson question", prompt))
+        } catch (_: Exception) {
+            say("I could not copy the question to the clipboard.")
+        }
+        val site = multiAi.current()
+        if (site == null) {
+            say("There is no AI site left on the shortlist.")
+            return
+        }
+        val route = uk.pixelinteractor.app.research.AiBrowserRoute.modeFor(
+            site,
+            forceChrome = uk.pixelinteractor.app.WatsonSession.forceChrome
+        )
+        uk.pixelinteractor.app.WatsonSession.forceChrome = false
+        if (route == uk.pixelinteractor.app.research.AiBrowserRoute.Mode.EMBEDDED &&
+            uk.pixelinteractor.app.WatsonSession.openEmbedded != null
+        ) {
+            multiAi.handedOff()
+            uk.pixelinteractor.app.WatsonSession.openEmbedded?.invoke(site.url, site.name)
+            return
+        }
+        openAiSite(site.url)
+        main.postDelayed({
+            val focus = WatsonAccessibilityService.instance?.focusPromptBox()
+                ?: service?.focusPromptBox()
+                ?: "I cannot see the input box yet."
+            say("$focus ${multiAi.handedOff()}")
+        }, 2200)
+    }
+
+    fun fallbackAiToChrome(url: String) {
+        say("This site needs Chrome. I am opening it there.")
+        openAiSite(url.ifBlank { multiAi.current()?.url.orEmpty() })
+        main.postDelayed({
+            val focus = WatsonAccessibilityService.instance?.focusPromptBox() ?: "I cannot see the input box yet."
+            say("$focus Focus is on the input box for ${multiAi.current()?.name}. Your question is copied; submit with TalkBack, then say capture when the reply is ready.")
+        }, 2200)
+    }
+
+    private fun openAiSite(url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val chrome = Intent(intent).setPackage("com.android.chrome")
+            try {
+                context.startActivity(chrome)
+            } catch (_: Exception) {
+                context.startActivity(intent)
+            }
+            store.recordEvent("navigation", url)
+        } catch (_: Exception) {
+            say("I could not open that AI site in Chrome.")
+        }
+    }
+
+    private fun captureCurrentAi(service: WatsonAccessibilityService?) {
+        if (uk.pixelinteractor.app.WatsonSession.embeddedOpen && uk.pixelinteractor.app.WatsonSession.captureEmbedded != null) {
+            uk.pixelinteractor.app.WatsonSession.captureEmbedded?.invoke { reply ->
+                if (reply.length < 20) {
+                    say("I could not read a reply from the embedded page yet. Say capture again when the answer is ready.")
+                } else {
+                    say(multiAi.capture(reply))
+                    summariseCaptured()
+                }
+            }
+            return
+        }
+        val reply = WatsonAccessibilityService.instance?.captureAiReply()
+            ?: service?.captureAiReply()
+            ?: ""
+        if (reply.length < 20) {
+            say("I could not read a reply from this screen yet. Stay with TalkBack, then say capture again.")
+            return
+        }
+        say(multiAi.capture(reply))
+        bringWatsonForward()
+        main.postDelayed({ summariseCaptured() }, 1200)
+    }
+
+    private fun bringWatsonForward() {
+        try {
+            val intent = Intent(context, uk.pixelinteractor.app.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun summariseCaptured() {
+        val site = multiAi.current()?.name ?: return
+        val reply = multiAi.captures[site].orEmpty()
+        background {
+            val foreground = uk.pixelinteractor.app.WatsonSession.watsonInForeground ||
+                WatsonAccessibilityService.instance?.foregroundPackage == context.packageName
+            val outcome = uk.pixelinteractor.app.research.LocalBrain.summariseOne(site, reply, foreground)
+            main.post {
+                val spoken = multiAi.summarised(outcome.text ?: reply.take(280))
+                val fallback = if (!outcome.usedNano) " Gemini Nano was not used for this takeaway (${outcome.reason})." else ""
+                say("$spoken$fallback")
+                if (multiAi.stage == uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF) {
+                    copyPromptAndOpen(WatsonAccessibilityService.instance)
+                }
+            }
+        }
+    }
+
+    private fun compareMultiAi() {
+        background {
+            val foreground = uk.pixelinteractor.app.WatsonSession.watsonInForeground
+            val outcome = uk.pixelinteractor.app.research.LocalBrain.compareSummaries(multiAi.summaries, foreground)
+            main.post { say(multiAi.compareSpoken(outcome.text ?: "I could not compare the answers yet.")) }
+        }
     }
 
     private fun currentPlace(service: WatsonAccessibilityService?): String {

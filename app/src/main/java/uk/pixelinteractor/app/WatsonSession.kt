@@ -39,6 +39,12 @@ object WatsonSession {
         private set
     var statusSink: ((String) -> Unit)? = null
     var shortlistSink: ((List<ShortItem>, Boolean) -> Unit)? = null
+    @Volatile var watsonInForeground: Boolean = false
+    var openEmbedded: ((String, String) -> Unit)? = null
+    var captureEmbedded: (((String) -> Unit) -> Unit)? = null
+    var hideEmbedded: (() -> Unit)? = null
+    @Volatile var embeddedOpen: Boolean = false
+    @Volatile var forceChrome: Boolean = false
 
     @Synchronized
     fun ensure(context: Context) {

@@ -31,16 +31,72 @@ object LocalBrain {
         return nano?.takeIf { it.isNotBlank() } ?: ResearchBrief.answer(question, brief, pages)
     }
 
-    private fun tryNano(prompt: String): String? {
+    fun summariseOne(site: String, reply: String, foreground: Boolean): NanoFallback.Outcome {
+        if (!foreground) {
+            lastEngine = "extractive"
+            return NanoFallback.Outcome(NanoFallback.localSummary(site, reply), "BACKGROUND_USE_BLOCKED", false)
+        }
+        val nano = tryNanoDetailed("Summarise this one AI reply into a short spoken takeaway for a blind British user. Site: $site. Reply: ${reply.take(1500)}")
+        return if (!nano.text.isNullOrBlank()) {
+            lastEngine = "gemini-nano"
+            NanoFallback.Outcome(nano.text, "ok", true)
+        } else {
+            lastEngine = "extractive"
+            NanoFallback.Outcome(NanoFallback.localSummary(site, reply), nano.reason, false)
+        }
+    }
+
+    fun compareSummaries(summaries: Map<String, String>, foreground: Boolean): NanoFallback.Outcome {
+        val compact = summaries.entries.joinToString(" ") { "${it.key}: ${it.value.take(400)}" }
+        if (!foreground) {
+            lastEngine = "extractive"
+            return NanoFallback.Outcome(NanoFallback.localCompare(summaries), "BACKGROUND_USE_BLOCKED", false)
+        }
+        val nano = tryNanoDetailed("Compare these short AI takeaways. Note agreements, differences, and unique points. $compact")
+        return if (!nano.text.isNullOrBlank()) {
+            lastEngine = "gemini-nano"
+            NanoFallback.Outcome(nano.text, "ok", true)
+        } else {
+            lastEngine = "extractive"
+            NanoFallback.Outcome(NanoFallback.localCompare(summaries), nano.reason, false)
+        }
+    }
+
+    fun shapePrompt(topic: String, answers: List<String>, foreground: Boolean): NanoFallback.Outcome {
+        val local = "Please answer clearly for a blind British user. Topic: $topic. ${answers.joinToString(" ")}".trim()
+        if (!foreground) return NanoFallback.Outcome(local, "BACKGROUND_USE_BLOCKED", false)
+        val nano = tryNanoDetailed("Turn this into one clear question for other AI sites. Topic: $topic. Details: ${answers.joinToString(" ")}")
+        return if (!nano.text.isNullOrBlank()) NanoFallback.Outcome(nano.text, "ok", true)
+        else NanoFallback.Outcome(local, nano.reason, false)
+    }
+
+    private fun tryNano(prompt: String): String? = tryNanoDetailed(prompt).text
+
+    private fun tryNanoDetailed(prompt: String): NanoFallback.Outcome {
         return try {
             val model = com.google.mlkit.genai.prompt.Generation.getClient()
             val futures = com.google.mlkit.genai.prompt.java.GenerativeModelFutures.from(model)
             val status = futures.checkStatus().get(3, TimeUnit.SECONDS)
-            if (status != com.google.mlkit.genai.common.FeatureStatus.AVAILABLE) return null
+            if (status != com.google.mlkit.genai.common.FeatureStatus.AVAILABLE) {
+                return NanoFallback.Outcome(null, "UNAVAILABLE", false)
+            }
             val response = futures.generateContent(prompt.take(2500)).get(10, TimeUnit.SECONDS)
-            response.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
-        } catch (_: Throwable) {
-            null
+            val text = response.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
+            NanoFallback.Outcome(text, if (text == null) "UNAVAILABLE" else "ok", text != null)
+        } catch (error: Throwable) {
+            val reason = NanoFallback.classify(error)
+            if (reason == "BUSY") {
+                try {
+                    Thread.sleep(800)
+                    val model = com.google.mlkit.genai.prompt.Generation.getClient()
+                    val futures = com.google.mlkit.genai.prompt.java.GenerativeModelFutures.from(model)
+                    val response = futures.generateContent(prompt.take(1800)).get(8, TimeUnit.SECONDS)
+                    val text = response.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
+                    if (!text.isNullOrBlank()) return NanoFallback.Outcome(text, "ok", true)
+                } catch (_: Throwable) {
+                }
+            }
+            NanoFallback.Outcome(null, reason, false)
         }
     }
 }

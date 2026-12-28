@@ -24,6 +24,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var shortlistHeading: TextView
     private lateinit var grokKey: EditText
     private var greeted = false
+    private var aiPane: AiWebPane? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +34,7 @@ class MainActivity : AppCompatActivity() {
         shortlistHeading = findViewById(R.id.shortlistHeading)
         grokKey = findViewById(R.id.grokKey)
         WatsonSession.ensure(this)
+        bindAiPane()
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
         val launchedFrom = callingPackage
@@ -89,9 +91,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        WatsonSession.watsonInForeground = true
         WatsonSession.ensure(this)
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
+        bindAiPane()
         if (WatsonSession.navigator.awake && hasMic()) {
             applyAwake(true)
             if (!greeted && hasMic()) {
@@ -110,6 +114,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        WatsonSession.watsonInForeground = false
         if (WatsonSession.ready && WatsonSession.navigator.awake && hasMic()) {
             WatsonSession.maybeListen()
         }
@@ -132,6 +137,42 @@ class MainActivity : AppCompatActivity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             WatsonSession.listener.stop()
             startService(Intent(this, ListenService::class.java).setAction(ListenService.ACTION_SLEEP))
+        }
+    }
+
+    private fun bindAiPane() {
+        val aiWeb = findViewById<android.webkit.WebView>(R.id.aiWeb) ?: return
+        val pane = aiPane ?: AiWebPane(
+            webView = aiWeb,
+            onReady = { _ ->
+                WatsonSession.embeddedOpen = true
+                val site = WatsonSession.store.snapshot().lastPlace.ifBlank { "this site" }
+                WatsonSession.speak(
+                    this,
+                    "Ready on $site. Focus is on the input box and your question is copied. Use TalkBack to submit, then say capture when the reply is ready."
+                )
+            },
+            onBlocked = { url ->
+                WatsonSession.embeddedOpen = false
+                aiPane?.hide()
+                WatsonSession.phaseTwo.fallbackAiToChrome(url)
+            }
+        ).also {
+            it.prepare()
+            aiPane = it
+        }
+        WatsonSession.openEmbedded = { url, site ->
+            runOnUiThread {
+                WatsonSession.store.update { it.copy(lastPlace = site) }
+                pane.open(url)
+            }
+        }
+        WatsonSession.captureEmbedded = { done -> runOnUiThread { pane.captureReply(done) } }
+        WatsonSession.hideEmbedded = {
+            runOnUiThread {
+                pane.hide()
+                WatsonSession.embeddedOpen = false
+            }
         }
     }
 

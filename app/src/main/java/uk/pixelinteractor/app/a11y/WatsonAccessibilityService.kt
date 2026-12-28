@@ -349,6 +349,31 @@ class WatsonAccessibilityService : AccessibilityService() {
         return nodes().map { it.label }.filter { it.length > 2 }.distinct().joinToString("\n")
     }
 
+    fun focusPromptBox(): String {
+        val hints = listOf("message", "prompt", "ask", "search", "textbox", "chat", "type")
+        val editable = nodes().filter { it.editable && !it.password }
+        val match = editable.firstOrNull { node ->
+            hints.any { node.label.contains(it, true) || node.className.contains("Edit", true) }
+        } ?: editable.firstOrNull()
+        if (match == null) return "I cannot see a prompt box on this screen yet."
+        match.node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        match.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        lastFocusedEditable = match.node
+        return "Focus is on the input box."
+    }
+
+    fun captureAiReply(): String {
+        val chrome = listOf(
+            "chrome", "address bar", "search or type", "tab", "tabs", "menu", "more options",
+            "home", "back", "forward", "refresh", "bookmark", "download", "share",
+            "google search", "url", "navigate", "toolbar", "new chat", "send message"
+        )
+        val labels = nodes().map { it.label.trim() }.filter { label ->
+            label.length > 24 && chrome.none { label.lowercase() == it || (label.lowercase().contains(it) && label.length < 60) }
+        }.distinct()
+        return labels.joinToString("\n\n")
+    }
+
     fun articleTextFromScreen(): String {
         val chrome = listOf(
             "chrome", "address bar", "search or type", "tab", "tabs", "menu", "more options",

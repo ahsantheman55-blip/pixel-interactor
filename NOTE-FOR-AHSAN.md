@@ -1,23 +1,25 @@
-# Note for Ahsan: Watson 0.7.0
+# Note for Ahsan: Watson 0.8.0
 
-Watson, version 0.7.0, is ready as a debug APK named `watson-0.7.0-debug.apk`. The package is `uk.pixelinteractor.app`, so it should update the installed app if that is the same package.
+Watson, version 0.8.0, is ready as a debug APK named `watson-0.8.0-debug.apk`. The package is `uk.pixelinteractor.app`, so it should update the installed app if that is the same package.
 
 This build was not tested on your phone.
 
 ## What changed
 
-Watson now cleans website pages before reading them. Menus, cookie banners, and scripts are left out. If a site returns no readable text or blocks fetching, Watson says so and can open the page in the browser if you ask.
+Say start multi-AI research on, then the topic. Or say ask the AIs about, then the topic.
 
-When you pick a website, Watson reads the cleaned article aloud inside Watson, paragraph by paragraph. Say next or keep reading to continue, next source to skip, pause to stop, or ask a question about what was read. Say open it or play it only when you want the browser or a video.
+Watson stays in front and asks one or two short questions to shape the prompt. It copies that prompt. ChatGPT, Claude, Grok, and Perplexity open inside Watson, so Watson stays in front. Focus moves to the input box. You submit with TalkBack. When the reply is ready, say capture. Watson then makes a short takeaway for that one site.
 
-Say read this page to hear the article text from the screen in front of you.
+Gemini and YouTube open in Chrome, because those sites need Google sign-in. Say open in Chrome if a site will not work inside Watson. For Chrome, Watson lands focus on the input box, captures the reply, comes back to the front, and only then makes the takeaway.
 
-Research-Friend mode builds a spoken brief grouped into websites, audio, and video. You can ask follow-up questions before choosing what to explore. On-device Gemini Nano is used if the phone makes it available. Otherwise Watson uses local reading of the cleaned pages. A Grok key is still optional.
+After the chosen sites are collected, say compare them, shuffle answers, or what did Claude say.
 
-TalkBack stays in charge. Watson does not switch TalkBack off, and it no longer turns TalkBack volume down.
+The default sites are ChatGPT, Claude, Grok, Perplexity, and Gemini. Say use Claude, ChatGPT, and Grok to choose three. Say skip, then a site name, to leave one out, as long as at least three remain.
+
+All 0.7.0 reading, brief, speech, and TalkBack fixes stay. Watson does not switch TalkBack off.
 
 ## Limits
 
-This build was not tested on a physical Pixel 11 Pro. Gemini Nano depends on AICore on the phone. Some sites still block fetching. Hands-free reading needs a network for websites that are not already open.
+This build was not tested on a physical Pixel 11 Pro. Finding the input box and reading the reply depend on Chrome exposing those controls. Gemini Nano runs only while Watson is in front. If Nano is busy, blocked, or over quota, Watson uses a local takeaway instead.
 
 Copy the APK to the Pixel, open it, allow the install, allow the microphone, and turn on Watson navigator.

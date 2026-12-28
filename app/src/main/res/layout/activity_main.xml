@@ -119,5 +119,14 @@
             android:minHeight="64dp"
             android:text="@string/open_accessibility"
             android:textSize="20sp" />
+
+        <WebView
+            android:id="@+id/aiWeb"
+            android:layout_width="match_parent"
+            android:layout_height="520dp"
+            android:layout_marginTop="16dp"
+            android:contentDescription="Watson embedded browser"
+            android:importantForAccessibility="yes"
+            android:visibility="gone" />
     </LinearLayout>
 </ScrollView>

@@ -413,4 +413,101 @@ class CommandParserTest {
         assertTrue(phaseTwo.contains("research-brief"))
         assertTrue(!phaseTwo.contains("openUrl(item.url, \"Taking you to"))
     }
+
+    @Test
+    fun watson080MultiAiLoop() {
+        assertEquals(ParsedCommand.Kind.MULTI_AI_START, CommandParser.parse("start multi-AI research on D-Day").kind)
+        assertEquals(ParsedCommand.Kind.MULTI_AI_START, CommandParser.parse("ask the AIs about pottery").kind)
+        assertEquals(ParsedCommand.Kind.MULTI_AI_CONFIG, CommandParser.parse("use Claude, ChatGPT, and Grok").kind)
+        assertEquals(ParsedCommand.Kind.MULTI_AI_CONFIG, CommandParser.parse("skip Perplexity").kind)
+        assertEquals(ParsedCommand.Kind.MULTI_AI_CAPTURE, CommandParser.parse("capture").kind)
+        assertEquals(ParsedCommand.Kind.MULTI_AI_COMPARE, CommandParser.parse("compare them").kind)
+        assertEquals(ParsedCommand.Kind.MULTI_AI_SHUFFLE, CommandParser.parse("shuffle answers").kind)
+        val chosen = uk.pixelinteractor.app.research.AiShortlist.customise(
+            uk.pixelinteractor.app.research.AiShortlist.defaults,
+            "use Claude, ChatGPT, and Grok"
+        )
+        assertEquals(3, chosen.size)
+        val skipped = uk.pixelinteractor.app.research.AiShortlist.customise(
+            uk.pixelinteractor.app.research.AiShortlist.defaults,
+            "skip Perplexity"
+        )
+        assertEquals(4, skipped.size)
+        assertTrue(skipped.none { it.name == "Perplexity" })
+        val loop = uk.pixelinteractor.app.research.MultiAiLoop()
+        val started = loop.start("D-Day air force", chosen)
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.INTERVIEW, loop.stage)
+        assertTrue(started.contains("First question"))
+        loop.answerInterview("What did each air force do?")
+        val confirm = loop.answerInterview("All sides, 1944.")
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.CONFIRM, loop.stage)
+        assertTrue(confirm.contains("shaped"))
+        val prompt = loop.confirmPrompt()
+        assertTrue(prompt.contains("D-Day"))
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF, loop.stage)
+        val handoff = loop.handedOff()
+        assertTrue(handoff.contains("Focus is on the input box"))
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.AWAIT_CAPTURE, loop.stage)
+        loop.capture("ChatGPT says the Allied air forces supported the landings.")
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.SUMMARISE, loop.stage)
+        loop.summarised("Allied air support mattered.")
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.HANDOFF, loop.stage)
+        val blocked = uk.pixelinteractor.app.research.LocalBrain.summariseOne("Claude", "A long reply about radar and night fighters.", foreground = false)
+        assertEquals(false, blocked.usedNano)
+        assertEquals("BACKGROUND_USE_BLOCKED", blocked.reason)
+        assertTrue(blocked.text!!.contains("Claude"))
+        assertEquals("BUSY", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("BUSY")))
+        assertEquals("BACKGROUND_USE_BLOCKED", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("BACKGROUND_USE_BLOCKED")))
+        assertEquals("PER_APP_BATTERY_USE_QUOTA_EXCEEDED", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("PER_APP_BATTERY_USE_QUOTA_EXCEEDED")))
+        val compare = uk.pixelinteractor.app.research.NanoFallback.localCompare(
+            mapOf("ChatGPT" to "Allied air support mattered.", "Claude" to "Radar and night fighters mattered.")
+        )
+        assertTrue(compare.contains("ChatGPT"))
+        assertTrue(compare.contains("Claude"))
+        loop.capture("Claude mentions radar.")
+        loop.summarised("Radar mattered.")
+        loop.capture("Grok mentions weather.")
+        loop.summarised("Weather mattered.")
+        assertEquals(uk.pixelinteractor.app.research.MultiAiLoop.Stage.COMPARE, loop.stage)
+        assertTrue(loop.shuffle().contains(":") || loop.whatDid("Claude").contains("Claude"))
+        assertTrue(loop.whatDid("Claude").contains("Radar") || loop.whatDid("Claude").contains("radar"))
+        val sites = uk.pixelinteractor.app.research.AiShortlist.defaults
+        assertEquals(
+            uk.pixelinteractor.app.research.AiBrowserRoute.Mode.EMBEDDED,
+            uk.pixelinteractor.app.research.AiBrowserRoute.modeFor(sites.first { it.name == "ChatGPT" })
+        )
+        assertEquals(
+            uk.pixelinteractor.app.research.AiBrowserRoute.Mode.EMBEDDED,
+            uk.pixelinteractor.app.research.AiBrowserRoute.modeFor(sites.first { it.name == "Claude" })
+        )
+        assertEquals(
+            uk.pixelinteractor.app.research.AiBrowserRoute.Mode.EMBEDDED,
+            uk.pixelinteractor.app.research.AiBrowserRoute.modeFor(sites.first { it.name == "Grok" })
+        )
+        assertEquals(
+            uk.pixelinteractor.app.research.AiBrowserRoute.Mode.EMBEDDED,
+            uk.pixelinteractor.app.research.AiBrowserRoute.modeFor(sites.first { it.name == "Perplexity" })
+        )
+        assertEquals(
+            uk.pixelinteractor.app.research.AiBrowserRoute.Mode.CHROME,
+            uk.pixelinteractor.app.research.AiBrowserRoute.modeFor(sites.first { it.name == "Gemini" })
+        )
+        assertEquals(
+            uk.pixelinteractor.app.research.AiBrowserRoute.Mode.CHROME,
+            uk.pixelinteractor.app.research.AiBrowserRoute.modeFor(
+                uk.pixelinteractor.app.research.AiShortlist.Site("YouTube", "https://www.youtube.com", listOf("youtube"))
+            )
+        )
+        assertEquals(
+            uk.pixelinteractor.app.research.AiBrowserRoute.Mode.CHROME,
+            uk.pixelinteractor.app.research.AiBrowserRoute.modeFor(sites.first { it.name == "ChatGPT" }, forceChrome = true)
+        )
+        assertTrue(uk.pixelinteractor.app.research.AiBrowserRoute.looksBlocked("Error 403: disallowed_useragent"))
+        val captured = "Claude says the landings needed air cover and radar warning through the night."
+        val foreground = uk.pixelinteractor.app.research.LocalBrain.summariseOne("Claude", captured, foreground = true)
+        assertTrue(foreground.text!!.isNotBlank())
+        val quota = uk.pixelinteractor.app.research.NanoFallback.localSummary("Claude", captured)
+        assertTrue(quota.contains("Claude"))
+        assertEquals("PER_APP_BATTERY_USE_QUOTA_EXCEEDED", uk.pixelinteractor.app.research.NanoFallback.classify(RuntimeException("PER_APP_BATTERY_USE_QUOTA_EXCEEDED")))
+    }
 }
