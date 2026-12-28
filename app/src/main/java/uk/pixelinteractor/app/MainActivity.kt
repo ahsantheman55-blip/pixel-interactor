@@ -11,6 +11,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -25,6 +26,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var grokKey: EditText
     private var greeted = false
     private var aiPane: AiWebPane? = null
+    private val voiceSheet = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        when {
+            result.resultCode == RESULT_CANCELED -> speakListenFailure("cancelled")
+            result.resultCode != RESULT_OK -> speakListenFailure("server")
+            else -> {
+                val heard = uk.pixelinteractor.app.speech.VoiceSheet.firstResult(result.data)
+                if (heard.isBlank()) speakListenFailure("no-match")
+                else WatsonSession.navigator.onHeard(heard)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,6 +49,7 @@ class MainActivity : AppCompatActivity() {
         bindAiPane()
         findViewById<Button>(R.id.listenButton).setOnClickListener { startListenFromButton() }
         WatsonSession.requestListenPermission = { runOnUiThread { requestMicThenListen() } }
+        WatsonSession.launchVoiceSheet = { runOnUiThread { openVoiceSheet() } }
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
         val launchedFrom = callingPackage
@@ -103,8 +116,6 @@ class MainActivity : AppCompatActivity() {
             if (!greeted && hasMic()) {
                 greeted = true
                 WatsonSession.navigator.greet()
-            } else {
-                WatsonSession.maybeListen()
             }
             WatsonAccessibilityService.instance?.onEditableFocused = { _, password ->
                 if (!password && WatsonSession.navigator.awake) {
@@ -117,9 +128,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         WatsonSession.watsonInForeground = false
-        if (WatsonSession.ready && WatsonSession.navigator.awake && hasMic()) {
-            WatsonSession.maybeListen()
-        }
+        // Listening starts only from the Listen button.
     }
 
     override fun onDestroy() {
@@ -133,7 +142,6 @@ class MainActivity : AppCompatActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (hasMic()) {
                 ContextCompat.startForegroundService(this, Intent(this, ListenService::class.java))
-                WatsonSession.maybeListen()
             }
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -225,16 +233,31 @@ class MainActivity : AppCompatActivity() {
     private fun startListenFromButton() {
         if (WatsonSession.ready) WatsonSession.tts.stop()
         if (!hasMic()) {
-            val message = "Microphone permission is needed. Allow the microphone, then tap Listen."
-            setStatus(message)
-            WatsonSession.speak(this, message)
+            speakListenFailure("permission")
             requestMicThenListen()
             return
         }
-        uk.pixelinteractor.app.speech.Chime.play()
         setStatus("Listening")
         applyAwake(true)
         WatsonSession.forceListen()
+    }
+
+    private fun openVoiceSheet() {
+        if (!uk.pixelinteractor.app.speech.VoiceSheet.available(packageManager)) {
+            speakListenFailure("no-recognizer")
+            return
+        }
+        try {
+            voiceSheet.launch(uk.pixelinteractor.app.speech.VoiceSheet.intent())
+        } catch (_: Exception) {
+            speakListenFailure("no-recognizer")
+        }
+    }
+
+    private fun speakListenFailure(reason: String) {
+        val message = uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage(reason)
+        setStatus(message)
+        WatsonSession.speak(this, message)
     }
 
     private fun requestMicThenListen() {
@@ -264,7 +287,7 @@ class MainActivity : AppCompatActivity() {
             greeted = true
             WatsonSession.navigator.greet()
         } else {
-            setStatus("Microphone permission is needed for voice commands.")
+            speakListenFailure("permission")
         }
     }
 }

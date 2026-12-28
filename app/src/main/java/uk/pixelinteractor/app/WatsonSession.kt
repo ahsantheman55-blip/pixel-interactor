@@ -49,6 +49,7 @@ object WatsonSession {
     var playYoutube: ((String, Int) -> Unit)? = null
     var playbackSeconds: (() -> Int)? = null
     var requestListenPermission: (() -> Unit)? = null
+    var launchVoiceSheet: (() -> Unit)? = null
 
     @Synchronized
     fun ensure(context: Context) {
@@ -58,10 +59,8 @@ object WatsonSession {
         haptics = Haptics(app)
         tts = BritishTts(
             app,
-            onIdle = { maybeListen() },
-            onSpeakStart = {
-                if (ready) listener.stop()
-            }
+            onIdle = { },
+            onSpeakStart = { }
         )
         lateinit var createdPhase: PhaseTwo
         navigator = Navigator(
@@ -91,7 +90,7 @@ object WatsonSession {
             details = KnownDetails(app),
             setStatus = { text -> main.post { statusSink?.invoke(text) } },
             onSleepChanged = { awake ->
-                if (!awake) listener.stop() else maybeListen()
+                if (!awake) listener.stop()
             },
             phaseTwo = createdPhase
         )
@@ -121,15 +120,14 @@ object WatsonSession {
     }
 
     fun maybeListen() {
-        if (!ready || !navigator.awake || tts.speaking) return
-        listener.start()
+        // 0.8.7 listens only when Listen is tapped.
     }
 
     fun forceListen() {
         if (!ready) return
         tts.stop()
         navigator.wakeForListen()
-        listener.forceListen()
+        launchVoiceSheet?.invoke()
     }
 
     private var listenFailures = 0
@@ -152,7 +150,6 @@ object WatsonSession {
             text.replace(Regex("\\blinks?\\b", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+"), " ").trim()
         } else text
         statusSink?.invoke(spoken)
-        if (ready) listener.stop()
         val music = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive
         val quiet = store.snapshot().watsonMode == "quiet" || store.snapshot().watsonMode == "continuous"
         val voiced = if (quiet && music && spoken.length < 220) spoken.substringBefore(". ").ifBlank { spoken } else spoken

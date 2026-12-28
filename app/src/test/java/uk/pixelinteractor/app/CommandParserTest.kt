@@ -741,8 +741,8 @@ class CommandParserTest {
             rules
         )
         assertTrue(none.items.isEmpty())
-        assertTrue(none.spokenEmpty.contains("None of the results matched"))
-        assertTrue(none.spokenEmpty.contains("loosen filter"))
+        assertTrue(none.spokenEmpty.contains("stuck") || none.spokenEmpty.contains("None of the results"))
+        assertTrue(none.spokenEmpty.contains("filters stay") || none.spokenEmpty.contains("Filters stay") || none.report.contains("Dropped"))
 
         val links = uk.pixelinteractor.app.research.WikipediaReader.parseExternalLinks(
             """{"query":{"pages":{"1":{"extlinks":[{"*":"https://www.britannica.com/biography/Saladin"},{"*":"https://en.wikipedia.org/wiki/Saladin"},{"*":"https://bbc.co.uk/history"}]}}}}"""
@@ -784,5 +784,64 @@ class CommandParserTest {
         val created = store.create("January")
         assertTrue(created.second)
         assertTrue(!store.create("january").second)
+    }
+
+    @Test
+    fun watson087ListenFiltersAndResume() {
+        assertTrue(!uk.pixelinteractor.app.speech.SpeechListenPolicy.AUTO_LISTEN)
+        assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.mayStartListening(true))
+        assertTrue(!uk.pixelinteractor.app.speech.SpeechListenPolicy.mayStartListening(false))
+        assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.autoStartPaths().contains("tts-onIdle"))
+        assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("permission").contains("denied"))
+        assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("no-recognizer").contains("recognizer"))
+        assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("cancelled").contains("cancelled"))
+
+        val both = uk.pixelinteractor.app.research.CurationEngine.parse(
+            "Bach cello suites must include Pablo Casals must not include shorts"
+        )
+        assertEquals("Bach cello suites", both.query)
+        assertEquals(listOf("Pablo Casals"), both.mustInclude)
+        assertEquals(listOf("shorts"), both.mustExclude)
+        val negativeFirst = uk.pixelinteractor.app.research.CurationEngine.parse(
+            "Saladin it must not include game it must include crusades"
+        )
+        assertEquals("Saladin", negativeFirst.query)
+        assertEquals(listOf("crusades"), negativeFirst.mustInclude)
+        assertEquals(listOf("game"), negativeFirst.mustExclude)
+        val emptyTrigger = uk.pixelinteractor.app.research.CurationEngine.parse("Bach must include")
+        assertTrue(emptyTrigger.parseError.isNotBlank())
+
+        val rulesFile = java.io.File.createTempFile("watson_rules87", ".json")
+        rulesFile.deleteOnExit()
+        val rules = uk.pixelinteractor.app.research.RuleBook(rulesFile)
+        val items = listOf(
+            uk.pixelinteractor.app.research.CurationEngine.Item("Pablo Casals Bach suite", "", "https://example.org/a", source = "youtube"),
+            uk.pixelinteractor.app.research.CurationEngine.Item("Bach shorts clip", "", "https://example.org/b", source = "youtube")
+        )
+        val filtered = uk.pixelinteractor.app.research.CurationEngine.apply(items, both, rules)
+        assertEquals(1, filtered.items.size)
+        assertEquals("Pablo Casals Bach suite", filtered.items.first().title)
+        assertTrue(filtered.dropped.any { it.reason.contains("shorts") || it.reason.contains("missing") })
+        assertTrue(filtered.report.contains("Kept"))
+        assertTrue(filtered.report.contains("Dropped"))
+
+        uk.pixelinteractor.app.research.StuckSearch.clear()
+        val stuck = uk.pixelinteractor.app.research.StuckSearch.mark(
+            "Bach cello suites",
+            "youtube",
+            both,
+            "YouTube search",
+            "none of the results passed the filters",
+            "youtube-search"
+        )
+        assertTrue(stuck.saved)
+        val encoded = uk.pixelinteractor.app.research.StuckSearch.encode()
+        uk.pixelinteractor.app.research.StuckSearch.load("")
+        uk.pixelinteractor.app.research.StuckSearch.load(encoded)
+        assertEquals("Bach cello suites", uk.pixelinteractor.app.research.StuckSearch.current.question)
+        assertEquals(listOf("Pablo Casals"), uk.pixelinteractor.app.research.StuckSearch.current.mustInclude)
+        assertEquals("web-search", uk.pixelinteractor.app.research.StuckSearch.nextAttempt())
+        assertTrue(uk.pixelinteractor.app.research.StuckSearch.resumeSpoken().contains("Coming back"))
+        assertTrue(uk.pixelinteractor.app.research.StuckSearch.resumeSpoken().contains("youtube-search"))
     }
 }

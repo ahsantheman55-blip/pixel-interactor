@@ -40,7 +40,6 @@ class ListenService : Service() {
                 }
                 holdWake()
                 WatsonSession.ensure(this)
-                WatsonSession.maybeListen()
             }
         }
         return START_STICKY

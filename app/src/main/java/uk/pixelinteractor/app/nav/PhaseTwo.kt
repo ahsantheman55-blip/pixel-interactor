@@ -146,6 +146,11 @@ class PhaseTwo(
         }
         restoreWikiHandoff()
         restoreYoutubeHandoff()
+        restoreStuckSearch()
+        if (text.equals("come back", true) || text.equals("come back to it", true)) {
+            resumeStuckSearch()
+            return true
+        }
         if (awaitingWikiTopic && text.isNotBlank() &&
             command.kind != ParsedCommand.Kind.GO_TO_SLEEP &&
             command.kind != ParsedCommand.Kind.STOP_SPEAKING
@@ -174,7 +179,7 @@ class PhaseTwo(
                     .takeIf { it.lowercase() !in setOf("wikipedia", "go on wikipedia", "go to wikipedia", "open wikipedia") }
                     .orEmpty()
             }
-            startWikipedia(topic)
+            startWikipedia(text.ifBlank { topic })
             return true
         }
         if (command.kind == ParsedCommand.Kind.YOUTUBE_SEARCH ||
@@ -185,7 +190,7 @@ class PhaseTwo(
             val query = uk.pixelinteractor.app.research.RequestCleaner.youtubeQuery(
                 command.argument.ifBlank { text }
             )
-            searchYoutubeList(query)
+            searchYoutubeList(text.ifBlank { query })
             return true
         }
         if (returnYoutubeRequest(text)) {
@@ -2484,7 +2489,13 @@ class PhaseTwo(
             return
         }
         val parsed = uk.pixelinteractor.app.research.CurationEngine.parse(topic)
-        val clean = uk.pixelinteractor.app.research.RequestCleaner.tidyQuery(parsed.query.ifBlank { topic })
+        if (parsed.parseError.isNotBlank()) {
+            say(parsed.parseError)
+            return
+        }
+        val clean = uk.pixelinteractor.app.research.RequestCleaner.tidyQuery(
+            uk.pixelinteractor.app.research.RequestCleaner.wikiQuery(parsed.query.ifBlank { topic })
+        )
         lastFilters = parsed
         say("Searching Wikipedia for $clean.")
         background {
@@ -2496,10 +2507,12 @@ class PhaseTwo(
             val curated = uk.pixelinteractor.app.research.CurationEngine.apply(pool, parsed, ruleBook)
             main.post {
                 if (candidates.isEmpty()) {
-                    say("I could not find Wikipedia articles for $clean.")
+                    markStuck(clean, "wikipedia", parsed, "Wikipedia search", "the Wikipedia search returned no results", "wikipedia-search")
+                    say("I am stuck. The Wikipedia search for $clean returned no results.")
                     return@post
                 }
                 if (curated.items.isEmpty()) {
+                    markStuck(clean, "wikipedia", parsed, "Wikipedia search", curated.spokenEmpty, "wikipedia-search")
                     say(curated.spokenEmpty)
                     return@post
                 }
@@ -2512,7 +2525,7 @@ class PhaseTwo(
                     wikiCandidates.map { ShortItem(it.title, it.snippet, it.url, "wikipedia") },
                     !sandbox()
                 )
-                say(uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(wikiCandidates))
+                say("${uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(wikiCandidates)} ${curated.report}")
             }
         }
     }
@@ -2560,11 +2573,15 @@ class PhaseTwo(
 
     private fun searchYoutubeList(spokenTopic: String) {
         restoreWikiHandoff()
-        val parsed = uk.pixelinteractor.app.research.CurationEngine.parse(
-            uk.pixelinteractor.app.research.SessionHandoff.youtubeQuery(spokenTopic)
-        )
+        val parsed = uk.pixelinteractor.app.research.CurationEngine.parse(spokenTopic)
+        if (parsed.parseError.isNotBlank()) {
+            say(parsed.parseError)
+            return
+        }
         lastFilters = parsed
-        val query = uk.pixelinteractor.app.research.RequestCleaner.tidyQuery(parsed.query.ifBlank { spokenTopic })
+        val query = uk.pixelinteractor.app.research.RequestCleaner.tidyQuery(
+            uk.pixelinteractor.app.research.RequestCleaner.youtubeQuery(parsed.query.ifBlank { spokenTopic })
+        )
         if (query.isBlank()) {
             say("Say the YouTube search words, or open a Wikipedia article first.")
             return
@@ -2586,11 +2603,13 @@ class PhaseTwo(
             main.post {
                 if (hits.isEmpty()) {
                     val saved = if (article.active) "Saved your place in ${article.title}. " else ""
-                    say("${saved}YouTube blocked the list fetch, opening YouTube search directly.")
+                    markStuck(query, "youtube", parsed, "YouTube search", "YouTube returned no list, or blocked the fetch", "youtube-search")
+                    say("${saved}I am stuck. YouTube returned no list, or blocked the fetch. Opening YouTube search directly.")
                     openEmbeddedOrUrl(YouTubeLinks.searchUrl(query), "YouTube search")
                     return@post
                 }
                 if (kept.isEmpty()) {
+                    markStuck(query, "youtube", parsed, "YouTube search", curated.spokenEmpty, "youtube-search")
                     say(curated.spokenEmpty)
                     return@post
                 }
@@ -2600,7 +2619,7 @@ class PhaseTwo(
                 lastPickIndex = 0
                 showShortlist(kept.map { ShortItem(it.title, it.channel, it.watchUrl(), "youtube") }, !sandbox())
                 val saved = if (article.active) "Saved your place in ${article.title}. " else ""
-                say("$saved${uk.pixelinteractor.app.research.YoutubeSearch.spokenList(kept)}")
+                say("$saved${uk.pixelinteractor.app.research.YoutubeSearch.spokenList(kept)} ${curated.report}")
             }
         }
     }
@@ -2738,8 +2757,11 @@ class PhaseTwo(
     private fun handleCurationFollowUp(text: String): Boolean {
         val follow = uk.pixelinteractor.app.research.CurationEngine.followUp(text) ?: return false
         if (text.equals("loosen filter", true) || text.equals("loosen the filter", true)) {
-            lastFilters = uk.pixelinteractor.app.research.CurationEngine.Filters(lastFilters.query)
-            speakCurated(lastFullItems, lastFilters)
+            say("The filters stay in force. I will not loosen them unless you give a new search.")
+            return true
+        }
+        if (follow.parseError.isNotBlank()) {
+            say(follow.parseError)
             return true
         }
         lastFilters = lastFilters.copy(
@@ -2833,6 +2855,10 @@ class PhaseTwo(
 
     private fun startWebSearch(rawQuery: String) {
         val parsed = uk.pixelinteractor.app.research.CurationEngine.parse(rawQuery)
+        if (parsed.parseError.isNotBlank()) {
+            say(parsed.parseError)
+            return
+        }
         lastFilters = parsed
         val query = uk.pixelinteractor.app.research.RequestCleaner.tidyQuery(parsed.query.ifBlank { rawQuery })
         say("Searching the web for $query.")
@@ -2845,11 +2871,13 @@ class PhaseTwo(
             val curated = uk.pixelinteractor.app.research.CurationEngine.apply(pool, parsed, ruleBook)
             main.post {
                 if (hits.isEmpty()) {
-                    say("The web search list was blocked, opening the search page.")
+                    markStuck(query, "web", parsed, "web search", "the web search returned no list or was blocked", "web-search")
+                    say("I am stuck. The web search returned no list or was blocked. Opening the search page.")
                     openEmbeddedOrUrl(uk.pixelinteractor.app.research.WebSearch.searchUrl(query), "Web search")
                     return@post
                 }
                 if (curated.items.isEmpty()) {
+                    markStuck(query, "web", parsed, "web search", curated.spokenEmpty, "web-search")
                     say(curated.spokenEmpty)
                     return@post
                 }
@@ -2857,7 +2885,7 @@ class PhaseTwo(
                 activeListKind = "web"
                 lastPickIndex = 0
                 showShortlist(webHits.map { ShortItem(it.title, it.snippet, it.url, "web") }, !sandbox())
-                say(webHits.mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
+                say(webHits.mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it. ${curated.report}")
             }
         }
     }
@@ -2975,6 +3003,54 @@ class PhaseTwo(
             uk.pixelinteractor.app.research.SessionHandoff.current.url
         }
         return uk.pixelinteractor.app.research.RuleBook.hostOf(url)
+    }
+
+    private fun restoreStuckSearch() {
+        if (uk.pixelinteractor.app.research.StuckSearch.current.saved) return
+        val raw = store.snapshot().stuckSearch
+        if (raw.isNotBlank()) uk.pixelinteractor.app.research.StuckSearch.load(raw)
+    }
+
+    private fun persistStuckSearch() {
+        store.update { it.copy(stuckSearch = uk.pixelinteractor.app.research.StuckSearch.encode()) }
+    }
+
+    private fun markStuck(
+        question: String,
+        kind: String,
+        filters: uk.pixelinteractor.app.research.CurationEngine.Filters,
+        place: String,
+        reason: String,
+        attempt: String
+    ) {
+        uk.pixelinteractor.app.research.StuckSearch.mark(question, kind, filters, place, reason, attempt)
+        persistStuckSearch()
+    }
+
+    private fun resumeStuckSearch() {
+        restoreStuckSearch()
+        val state = uk.pixelinteractor.app.research.StuckSearch.current
+        if (!state.saved) {
+            say("There is no stuck search to come back to.")
+            return
+        }
+        say(uk.pixelinteractor.app.research.StuckSearch.resumeSpoken(state))
+        val next = uk.pixelinteractor.app.research.StuckSearch.nextAttempt(state)
+        if (next == null) {
+            say("I have no different attempt left. The filters stay in force.")
+            return
+        }
+        val rebuilt = buildString {
+            append(state.question)
+            if (state.mustInclude.isNotEmpty()) append(" must include ${state.mustInclude.joinToString(" and ")}")
+            if (state.mustExclude.isNotEmpty()) append(" must not include ${state.mustExclude.joinToString(" and ")}")
+            if (state.highQuality) append(" high quality")
+        }
+        when (next) {
+            "youtube-search" -> searchYoutubeList(rebuilt)
+            "wikipedia-search" -> startWikipedia(rebuilt)
+            else -> startWebSearch(rebuilt)
+        }
     }
 
     private fun returnYoutubeRequest(text: String): Boolean {

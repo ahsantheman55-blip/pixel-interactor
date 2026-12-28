@@ -5,7 +5,8 @@ object CurationEngine {
         val query: String,
         val mustInclude: List<String> = emptyList(),
         val mustExclude: List<String> = emptyList(),
-        val highQuality: Boolean = false
+        val highQuality: Boolean = false,
+        val parseError: String = ""
     )
 
     data class Item(
@@ -19,58 +20,125 @@ object CurationEngine {
         fun hay(): String = "$title $snippet $url $channel $duration $source".lowercase()
     }
 
+    data class Drop(val title: String, val reason: String)
+
     data class Outcome(
         val items: List<Item>,
-        val spokenEmpty: String = ""
+        val dropped: List<Drop> = emptyList(),
+        val spokenEmpty: String = "",
+        val report: String = ""
+    )
+
+    private data class Trigger(val phrase: String, val exclude: Boolean)
+
+    private val triggers = listOf(
+        Trigger("it must not include", true),
+        Trigger("it must not have", true),
+        Trigger("must not include", true),
+        Trigger("must not have", true),
+        Trigger("mustn't include", true),
+        Trigger("mustn't have", true),
+        Trigger("mustnt include", true),
+        Trigger("mustnt have", true),
+        Trigger("must exclude", true),
+        Trigger("skip", true),
+        Trigger("it must include", false),
+        Trigger("must include", false),
+        Trigger("must have", false),
+        Trigger("only keep ones with", false),
+        Trigger("only keep", false)
     )
 
     fun parse(raw: String): Filters {
-        var text = raw.trim()
+        val text = raw.trim()
+        val lower = text.lowercase()
+        val hits = mutableListOf<Triple<Int, Int, Boolean>>()
+        for (trigger in triggers) {
+            var from = 0
+            while (true) {
+                val at = lower.indexOf(trigger.phrase, from)
+                if (at < 0) break
+                val end = at + trigger.phrase.length
+                val overlaps = hits.any { at < it.second && end > it.first }
+                if (!overlaps) hits += Triple(at, end, trigger.exclude)
+                from = at + 1
+            }
+        }
+        hits.sortBy { it.first }
+        if (hits.isEmpty()) {
+            val highQuality = lower.contains("high quality")
+            val query = text.replace(Regex("(?i),?\\s*high quality"), " ").replace(Regex("\\s+"), " ").trim(' ', ',', '.')
+            return Filters(query, highQuality = highQuality)
+        }
         val include = mutableListOf<String>()
         val exclude = mutableListOf<String>()
-        var highQuality = false
-        val includeRegex = Regex("""(?i)(?:must include|only keep ones with|only keep|keep ones with)\s+([^,]+)""")
-        val excludeRegex = Regex("""(?i)(?:must exclude|skip|exclude)\s+([^,]+)""")
-        includeRegex.findAll(text).forEach { include += it.groupValues[1].trim() }
-        excludeRegex.findAll(text).forEach { exclude += it.groupValues[1].trim() }
-        if (text.contains("high quality", ignoreCase = true)) highQuality = true
-        text = text
-            .replace(includeRegex, " ")
-            .replace(excludeRegex, " ")
+        for (i in hits.indices) {
+            val start = hits[i].second
+            val end = hits.getOrNull(i + 1)?.first ?: text.length
+            val terms = text.substring(start, end)
+                .replace(Regex("(?i),?\\s*high quality"), " ")
+                .trim(' ', ',', '.', ';')
+            if (terms.isBlank()) {
+                return Filters(text, parseError = "A filter trigger had no words after it.")
+            }
+            if (hits[i].third) exclude += terms else include += terms
+        }
+        var query = text.substring(0, hits.first().first)
             .replace(Regex("(?i),?\\s*high quality"), " ")
             .replace(Regex("\\s+"), " ")
             .trim(' ', ',', '.')
-        return Filters(text, include.filter { it.isNotBlank() }, exclude.filter { it.isNotBlank() }, highQuality)
+        val highQuality = lower.contains("high quality")
+        return Filters(query, include, exclude, highQuality)
     }
 
     fun followUp(raw: String): Filters? {
         val text = raw.lowercase().trim()
         if (text == "loosen filter" || text == "loosen the filter") {
-            return Filters(query = "", mustInclude = emptyList(), mustExclude = emptyList(), highQuality = false)
+            return Filters(query = "", parseError = "Filters stay in force. I will not loosen them unless you give a new search.")
         }
         val parsed = parse(raw)
-        val looksLikeFilter = text.startsWith("must include") ||
-            text.startsWith("must exclude") ||
-            text.startsWith("only keep") ||
+        val looksLikeFilter = triggers.any { text.startsWith(it.phrase) } ||
             text.startsWith("skip ") ||
-            text == "high quality" ||
-            text.startsWith("skip shorts")
-        return if (looksLikeFilter) parsed else null
+            text == "high quality"
+        return if (looksLikeFilter || parsed.parseError.isNotBlank()) parsed else null
     }
 
     fun apply(items: List<Item>, filters: Filters, rules: RuleBook, keep: Int = 10): Outcome {
-        val avoided = items.filterNot { rules.isAvoided(it.url) }
-        val filtered = avoided.filter { item ->
-            val hay = item.hay()
-            filters.mustInclude.all { hay.contains(it.lowercase()) } &&
-                filters.mustExclude.none { hay.contains(it.lowercase()) }
+        val dropped = mutableListOf<Drop>()
+        val kept = mutableListOf<Item>()
+        for (item in items) {
+            when {
+                rules.isAvoided(item.url) -> dropped += Drop(item.title, "avoided site")
+                filters.mustInclude.any { !item.hay().contains(it.lowercase()) } -> {
+                    val missing = filters.mustInclude.first { !item.hay().contains(it.lowercase()) }
+                    dropped += Drop(item.title, "missing $missing")
+                }
+                filters.mustExclude.any { item.hay().contains(it.lowercase()) } -> {
+                    val hit = filters.mustExclude.first { item.hay().contains(it.lowercase()) }
+                    dropped += Drop(item.title, "contains $hit")
+                }
+                else -> kept += item
+            }
         }
-        if (filtered.isEmpty() && items.isNotEmpty()) {
-            val term = (filters.mustInclude + filters.mustExclude).firstOrNull() ?: "that filter"
-            return Outcome(emptyList(), "None of the results matched $term. Say loosen filter to hear the full list.")
+        val ranked = kept.sortedByDescending { score(it, filters, rules) }.take(keep)
+        val report = buildString {
+            append("Kept ${ranked.size}.")
+            if (dropped.isNotEmpty()) {
+                append(" Dropped ${dropped.size}: ")
+                append(dropped.take(6).joinToString("; ") { "${it.title} because ${it.reason}" })
+                append(".")
+            }
         }
-        val ranked = filtered.sortedByDescending { score(it, filters, rules) }.take(keep)
-        return Outcome(ranked)
+        if (ranked.isEmpty() && items.isNotEmpty()) {
+            val reason = dropped.firstOrNull()?.reason ?: "the filters"
+            return Outcome(
+                emptyList(),
+                dropped,
+                "I am stuck. None of the results passed the filters. First drop: $reason. The filters stay in force.",
+                report
+            )
+        }
+        return Outcome(ranked, dropped, report = report)
     }
 
     fun score(item: Item, filters: Filters, rules: RuleBook): Int {
@@ -100,4 +168,5 @@ object CurationEngine {
             else -> 0
         }
     }
+
 }
