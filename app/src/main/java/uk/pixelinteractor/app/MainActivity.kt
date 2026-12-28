@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             WatsonSession.listener.stop()
-            startService(Intent(this, ListenService::class.java).setAction(ListenService.ACTION_SLEEP))
+            startService(Intent(this, ListenService::class.java).setAction(ListenService.sleepAction(packageName)))
         }
     }
 

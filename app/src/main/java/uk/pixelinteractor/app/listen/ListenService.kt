@@ -22,7 +22,7 @@ class ListenService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_SLEEP -> {
+            sleepAction(packageName) -> {
                 if (WatsonSession.ready) WatsonSession.listener.stop()
                 releaseWake()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -106,7 +106,7 @@ class ListenService : Service() {
     }
 
     companion object {
-        const val ACTION_SLEEP = "uk.pixelinteractor.app.SLEEP"
+        fun sleepAction(packageName: String): String = "$packageName.SLEEP"
         private const val CHANNEL = "watson_listen"
         private const val NOTIF = 27
     }

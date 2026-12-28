@@ -7,4 +7,7 @@ local.properties
 .cxx/
 captures/
 *.apk.idsig
+*.keystore
+*.jks
+watson087-signing.properties
 .DS_Store

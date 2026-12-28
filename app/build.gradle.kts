@@ -8,7 +8,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "uk.pixelinteractor.app"
+        applicationId = "com.ahsan.watson087"
         minSdk = 26
         targetSdk = 35
         versionCode = 21
