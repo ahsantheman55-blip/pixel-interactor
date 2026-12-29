@@ -12,6 +12,7 @@ object AiApps {
     )
 
     fun named(raw: String): App? {
+        uk.pixelinteractor.app.talk.AskRoute.named(raw)?.let { return it }
         val lower = raw.lowercase()
         return order.firstOrNull { lower.contains(it.name.lowercase()) }
     }

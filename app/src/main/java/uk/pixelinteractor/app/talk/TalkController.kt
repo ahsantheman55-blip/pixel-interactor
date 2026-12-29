@@ -262,7 +262,18 @@ class TalkController(
         val cleaned = uk.pixelinteractor.app.scout.LoopPunct.commandForm(prepared.cleaned)
         syncLoop()
         SpokenRoute.decide(prepared.cleaned, TalkEntry.stateOf(extra))
-        if (handle094(prepared.cleaned)) return
+        if (AskRoute.isAsk(text) || AskRoute.isAsk(prepared.cleaned) || extra.askCollecting) {
+            if (handle094(prepared.cleaned.ifBlank { rewritten })) {
+                onDictating?.invoke(extra.askCollecting || loop.dictating())
+                return
+            }
+            speak(AskRoute.heardBack(text))
+            return
+        }
+        if (handle094(prepared.cleaned)) {
+            onDictating?.invoke(extra.askCollecting || loop.dictating())
+            return
+        }
         if (handleDragon(rewritten, spoken)) return
         if (listMode == "results" && scoutHits.isNotEmpty() && cleaned.split(" ").size <= 4 &&
             !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(cleaned) &&
@@ -311,7 +322,7 @@ class TalkController(
         }
         if (command.kind != TalkCommands.Kind.PICK) lastClear = false
         if (command.kind == TalkCommands.Kind.RESEARCH) {
-            speak("Say search, then your question, then end all.")
+            speak(AskRoute.heardBack(text))
             return
         }
         dispatchCommand(command, cleaned)
@@ -362,6 +373,7 @@ class TalkController(
     }
 
     private var pendingLeadQuery = ""
+    private var serpRetried = false
 
     fun rankLeadHits(hits: List<ResearchSearch.Hit>): List<ResearchSearch.Hit> {
         if (pendingLeadQuery.isBlank()) return hits
@@ -388,21 +400,36 @@ class TalkController(
             }
             return
         }
-        val pkg = app.packages.firstOrNull { name ->
-            try {
-                context.packageManager.getLaunchIntentForPackage(name) != null
-            } catch (_: Exception) {
-                false
-            }
-        }
+        val pkg = findAiPackage(app)
         if (pkg == null) {
             speak("$appName is not installed. Say next AI to try the next app.")
             return
         }
         keepListening = true
         onKeepListening?.invoke(true)
-        launchApp?.invoke(pkg)
+        if (launchApp?.invoke(pkg) != true) {
+            speak("I could not open $appName.")
+            return
+        }
         waitForApp(appName, pkg, prompt, 0)
+    }
+
+    private fun findAiPackage(app: uk.pixelinteractor.app.research.AiApps.App): String? {
+        app.packages.firstOrNull { name ->
+            try {
+                context.packageManager.getLaunchIntentForPackage(name) != null
+            } catch (_: Exception) {
+                false
+            }
+        }?.let { return it }
+        return try {
+            context.packageManager.getInstalledApplications(0).firstOrNull { info ->
+                val label = context.packageManager.getApplicationLabel(info).toString()
+                label.equals(app.name, true) || label.contains(app.name, true)
+            }?.packageName
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun waitForApp(appName: String, pkg: String, prompt: String, attempt: Int) {
@@ -570,14 +597,36 @@ class TalkController(
             }
             return label.ifBlank { "I cannot tell which app is in front." }
         }
-        if (lower == "list controls") return nodes.take(8).mapIndexed { i, n -> "${i + 1}. ${n.label}" }.joinToString(". ")
+        val listing = currentListing(service, nodes)
+        if (lower == "list controls" || lower == "all controls") {
+            extra.listingControls = true
+            extra.showAllControls = lower == "all controls"
+            extra.controlOffset = 0
+            val shown = uk.pixelinteractor.app.research.ControlList.Listing(listing, 0, extra.showAllControls)
+            return uk.pixelinteractor.app.research.ControlList.batch(shown).second
+        }
+        if (extra.listingControls && (lower == "more" || lower == "next")) {
+            extra.controlOffset += 8
+            val shown = uk.pixelinteractor.app.research.ControlList.Listing(listing, extra.controlOffset, extra.showAllControls)
+            return uk.pixelinteractor.app.research.ControlList.batch(shown).second
+        }
+        if (extra.listingControls && lower == "first") {
+            extra.controlOffset = 0
+            val shown = uk.pixelinteractor.app.research.ControlList.Listing(listing, 0, extra.showAllControls)
+            return uk.pixelinteractor.app.research.ControlList.batch(shown).second
+        }
+        if (lower.startsWith("what is ")) {
+            val n = uk.pixelinteractor.app.scout.PlaylistName.number(lower.removePrefix("what is ").trim())
+            val control = n?.let { listing.getOrNull(it - 1) }
+            return if (control == null) "I'm not sure." else "${control.number}. ${control.name}, ${control.kind}${if (control.destination.isNotBlank()) ", ${control.destination}" else ""}."
+        }
         if (lower == "next" || lower == "next control") extra.phoneCursor = (extra.phoneCursor + 1).coerceAtMost((nodes.size - 1).coerceAtLeast(0))
         if (lower == "previous" || lower == "previous control") extra.phoneCursor = (extra.phoneCursor - 1).coerceAtLeast(0)
         if (lower == "what is this" || lower == "next" || lower == "next control" || lower == "previous" || lower == "previous control") {
             val node = nodes.getOrNull(extra.phoneCursor) ?: return "I cannot see a control."
             return uk.pixelinteractor.app.research.PhoneNav.narrate(
                 uk.pixelinteractor.app.research.PhoneNav.Control(
-                    node.label,
+                    fieldName(node),
                     uk.pixelinteractor.app.research.PhoneNav.kindOf(node.className, node.editable, node.clickable),
                     "",
                     extra.phoneCursor + 1,
@@ -587,27 +636,109 @@ class TalkController(
                 )
             )
         }
-        if (lower == "tap" || lower.startsWith("tap ")) {
+        if (lower == "tap" || lower.startsWith("tap ") || uk.pixelinteractor.app.scout.PlaylistName.number(lower) != null) {
             val name = command.removePrefix("tap").trim()
-            val target = if (name.isBlank()) nodes.getOrNull(extra.phoneCursor)?.label.orEmpty() else name
-            if (uk.pixelinteractor.app.research.PhoneNav.needsConfirm(target) && extra.pendingConfirm.isBlank()) {
+            val number = uk.pixelinteractor.app.scout.PlaylistName.number(name.ifBlank { lower })
+            val node = when {
+                number != null -> nodes.getOrNull(number - 1)
+                name.isBlank() -> nodes.getOrNull(extra.phoneCursor)
+                else -> {
+                    val hit = uk.pixelinteractor.app.research.ControlList.confident(name, uk.pixelinteractor.app.research.ControlList.Listing(listing))
+                    if (hit == null) return "I'm not sure."
+                    nodes.getOrNull(hit.number - 1)
+                }
+            } ?: return "I cannot see that control."
+            val target = fieldName(node)
+            if (!extra.justConfirmed && uk.pixelinteractor.app.research.PhoneNav.needsConfirm(target) && extra.pendingConfirm.isBlank()) {
                 extra.pendingConfirm = "tap $target"
                 return "This would tap $target. Say yes please to go ahead, or no thanks."
             }
-            return service.tapNamed(target, false)
+            extra.justConfirmed = false
+            extra.phoneCursor = nodes.indexOf(node).coerceAtLeast(0)
+            return service.tapNode(node)
         }
-        if (lower.startsWith("type ")) {
-            val box = service.nodes().firstOrNull { it.editable && !it.password } ?: return "I cannot find a text box."
-            val args = android.os.Bundle()
-            args.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, command.removePrefix("type ").trim())
-            box.node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            return "Typed."
+        if (lower.startsWith("type ") || lower.startsWith("edit ")) {
+            val append = lower.startsWith("edit ") && lower.contains(" add ")
+            val value = command.substringAfter(" ").trim().removePrefix("add ").trim()
+            val box = nodes.getOrNull(extra.phoneCursor)?.takeIf { it.editable }
+                ?: service.nodes().firstOrNull { it.editable && !it.password }
+                ?: return "I cannot find a text field."
+            return if (service.enterText(box.node, value, append)) "Entered the text in ${fieldName(box)}."
+            else "I could not enter text in ${fieldName(box)}."
         }
-        if (lower == "scroll down" || lower == "scroll up") {
-            service.jumpPercent(lower == "scroll down")
-            return if (lower == "scroll down") "Scrolled down." else "Scrolled up."
+        if (lower in setOf("scroll down", "scroll up", "swipe left", "swipe right", "swipe up", "swipe down", "page up", "page down")) {
+            val dir = when (lower) {
+                "scroll up", "swipe up", "page up" -> "up"
+                "swipe left" -> "left"
+                "swipe right" -> "right"
+                else -> "down"
+            }
+            service.swipeDir(dir)
+            return "Moved $dir."
+        }
+        if (lower == "jump to top" || lower == "top") {
+            service.swipeDir("up")
+            service.swipeDir("up")
+            return "At the top."
+        }
+        if (lower == "jump to bottom" || lower == "bottom") {
+            service.swipeDir("down")
+            service.swipeDir("down")
+            return "At the bottom."
+        }
+        if (lower.startsWith("select ") || lower.startsWith("toggle ")) {
+            val name = command.substringAfter(" ").trim()
+            val hit = uk.pixelinteractor.app.research.ControlList.confident(name, uk.pixelinteractor.app.research.ControlList.Listing(listing))
+                ?: return "I'm not sure."
+            val node = nodes.getOrNull(hit.number - 1) ?: return "I cannot see that control."
+            return service.tapNode(node)
+        }
+        if (lower.startsWith("adjust ") || lower.contains(" slider")) {
+            val slider = nodes.firstOrNull { it.className.contains("SeekBar", true) || it.className.contains("slider", true) }
+                ?: return "I cannot find a slider."
+            slider.node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            return "Adjusted ${fieldName(slider)}."
+        }
+        if (lower.startsWith("find ") || lower.startsWith("find the word ")) {
+            val word = command.substringAfter(" ").removePrefix("the word ").trim()
+            val hit = nodes.firstOrNull { it.label.contains(word, true) } ?: return "I cannot find $word on this screen."
+            return "Found ${fieldName(hit)}."
+        }
+        if (lower == "main content" || lower == "start at the main content") {
+            val main = nodes.firstOrNull { it.heading } ?: nodes.firstOrNull { !it.label.contains("menu", true) && !it.label.contains("footer", true) }
+            return if (main == null) "I cannot see the main content." else "Main content: ${fieldName(main)}."
+        }
+        if (lower == "next heading" || lower == "next link") {
+            val wantHeading = lower.contains("heading")
+            val hit = nodes.drop(extra.phoneCursor + 1).firstOrNull { if (wantHeading) it.heading else it.clickable }
+                ?: return "There is no next ${if (wantHeading) "heading" else "link"}."
+            extra.phoneCursor = nodes.indexOf(hit)
+            return fieldName(hit)
         }
         return "Phone navigation heard $command."
+    }
+
+    private fun fieldName(node: uk.pixelinteractor.app.a11y.ScreenNode): String {
+        return uk.pixelinteractor.app.research.ControlList.fieldName(
+            node.label, "", node.label, "", "", node.viewId
+        )
+    }
+
+    private fun currentListing(
+        service: uk.pixelinteractor.app.a11y.WatsonAccessibilityService,
+        nodes: List<uk.pixelinteractor.app.a11y.ScreenNode>
+    ): List<uk.pixelinteractor.app.research.ControlList.Control> {
+        val raw = nodes.filter { it.clickable || it.editable || it.checkable }.mapIndexed { index, node ->
+            uk.pixelinteractor.app.research.ControlList.Control(
+                number = index + 1,
+                name = fieldName(node),
+                kind = uk.pixelinteractor.app.research.PhoneNav.kindOf(node.className, node.editable, node.clickable),
+                destination = node.node.extras?.getCharSequence("android.view.accessibility.extra.DATA_TEXT")?.toString().orEmpty()
+                    .ifBlank { "" },
+                relevant = !fieldName(node).contains("menu", true) && !fieldName(node).contains("advert", true)
+            )
+        }
+        return uk.pixelinteractor.app.research.ControlList.dedupe(raw)
     }
 
     private fun handleDragon(cleaned: String, spoken: Boolean): Boolean {
@@ -620,7 +751,7 @@ class TalkController(
         }
         onDictating?.invoke(loop.dictating())
         if (!heard.accepted) {
-            if (spoken) statusOnly?.invoke("Ignored")
+            if (spoken) speak(AskRoute.heardBack(cleaned))
             return spoken
         }
         val turns = heard.turns.ifEmpty { listOf(heard.turn) }
@@ -1103,7 +1234,7 @@ class TalkController(
             scoutSubject = ""
             scoutSites = emptyList()
             scoutFilters = CurationEngine.Filters(built.query)
-            scoutChain = listOf("Google")
+            scoutChain = uk.pixelinteractor.app.scout.ScoutEngines.defaultOrder
             scoutChainIndex = 0
             scoutSearchId += 1
             scoutAnnounced = false
@@ -1137,6 +1268,7 @@ class TalkController(
             contextKeywords.ifBlank { built.contextKeywords }
         )
         if (query.isBlank()) query = built.keywords.ifBlank { raw }
+        query = SearchFix.cleanQuery(query).ifBlank { query }
         if (built.group == "evaluate") query = uk.pixelinteractor.app.scout.ScoutSearch.evaluateQuery(query)
         val spoken = uk.pixelinteractor.app.scout.ScoutRouter.spokenTopic(
             built.keywords,
@@ -1158,7 +1290,8 @@ class TalkController(
         )
         scoutFilters = usable
         scoutCompare = built.group == "compare"
-        scoutChain = if (chosen != null && chosen != "Google") listOf(chosen) else listOf("Google")
+        scoutChain = if (chosen != null && chosen != "Google") listOf(chosen) + uk.pixelinteractor.app.scout.ScoutEngines.defaultOrder.filter { it != chosen }
+        else uk.pixelinteractor.app.scout.ScoutEngines.defaultOrder
         scoutChainIndex = 0
         scoutSearchId += 1
         scoutAnnounced = false
@@ -1201,7 +1334,7 @@ class TalkController(
             loopItems = emptyList()
             loopBatch = false
             pendingLeadQuery = ""
-            speak("Google didn't return results. The search page showed: ${driver.lastSerpShown.ifBlank { "no result titles" }}. Say use Mojeek or try again.")
+            speak("Google didn't return results. The search page showed: ${driver.lastSerpShown.ifBlank { "no result titles" }}.")
             return
         }
         val engine = scoutChain[scoutChainIndex]
@@ -1587,11 +1720,44 @@ class TalkController(
                 }
                 return@extractSerp
             }
-            val cleanHits = hits.filter { SerpLinks.keep(it.first, it.second) }
+            val engine = scoutChain.getOrNull(scoutChainIndex) ?: "Google"
+            val kept = hits.filter { SerpLinks.keep(it.first, it.second) }
+            val cleanHits = if (engine == "Mojeek") MojeekFilter.filter(kept) else kept
             if (cleanHits.isEmpty()) {
-                if (serpConsentClicks < 3) {
+                val diagnosis = SearchFix.diagnose(driver.lastSerpShown, query)
+                if (diagnosis.kind == "captcha") {
+                    speak(diagnosis.spoken)
+                    logScoutFailure(engine, "captcha")
+                    advanceSerp("captcha")
+                    return@extractSerp
+                }
+                if (diagnosis.kind == "consent" && serpConsentClicks < 1) {
                     serpConsentClicks += 1
-                    main.postDelayed({ handleSerpPage(generation) }, 1000)
+                    driver.eval(WebBlockers.clearScript("accept")) {
+                        speak("I got through the consent banner.")
+                        main.postDelayed({
+                            pendingSerpQuery = query
+                            driver.open(engineUrl(engine, query))
+                        }, 700)
+                    }
+                    return@extractSerp
+                }
+                if (!serpRetried && diagnosis.retryQuery.isNotBlank()) {
+                    serpRetried = true
+                    speak(diagnosis.spoken)
+                    main.postDelayed({
+                        pendingSerpQuery = diagnosis.retryQuery
+                        driver.open(engineUrl(engine, diagnosis.retryQuery))
+                    }, 800)
+                    return@extractSerp
+                }
+                if (!serpRetried) {
+                    serpRetried = true
+                    val cleaned = SearchFix.cleanQuery(query)
+                    main.postDelayed({
+                        pendingSerpQuery = cleaned.ifBlank { query }
+                        driver.open(engineUrl(engine, cleaned.ifBlank { query }))
+                    }, 800)
                     return@extractSerp
                 }
                 if (pendingSiteSerp) {
@@ -1599,10 +1765,11 @@ class TalkController(
                     advanceSiteSearch()
                     return@extractSerp
                 }
-                logScoutFailure(scoutChain.getOrNull(scoutChainIndex) ?: "search", "empty")
+                logScoutFailure(engine, "empty")
                 advanceSerp("empty")
                 return@extractSerp
             }
+            serpRetried = false
             finishSerp(cleanHits, query)
         }
     }

@@ -178,10 +178,10 @@ class ScoutTest {
 
     @Test
     fun engineOrderAndFallback() {
-        assertEquals(listOf("Google", "Mojeek", "OpenAlex", "Brave", "Bing", "DuckDuckGo"), uk.pixelinteractor.app.scout.ScoutEngines.order(null))
-        assertEquals(listOf("OpenAlex", "Google", "Mojeek", "Brave", "Bing", "DuckDuckGo"), uk.pixelinteractor.app.scout.ScoutEngines.order("OpenAlex"))
-        assertEquals(listOf("Mojeek", "Google", "OpenAlex", "Brave", "Bing", "DuckDuckGo"), uk.pixelinteractor.app.scout.ScoutEngines.order("Mojeek"))
-        assertEquals(listOf("Brave", "Google", "Mojeek", "OpenAlex", "Bing", "DuckDuckGo"), uk.pixelinteractor.app.scout.ScoutEngines.order("Brave"))
+        assertEquals(listOf("Google", "Mojeek", "OpenAlex", "Brave", "DuckDuckGo", "Bing"), uk.pixelinteractor.app.scout.ScoutEngines.order(null))
+        assertEquals(listOf("OpenAlex", "Google", "Mojeek", "Brave", "DuckDuckGo", "Bing"), uk.pixelinteractor.app.scout.ScoutEngines.order("OpenAlex"))
+        assertEquals(listOf("Mojeek", "Google", "OpenAlex", "Brave", "DuckDuckGo", "Bing"), uk.pixelinteractor.app.scout.ScoutEngines.order("Mojeek"))
+        assertEquals(listOf("Brave", "Google", "Mojeek", "OpenAlex", "DuckDuckGo", "Bing"), uk.pixelinteractor.app.scout.ScoutEngines.order("Brave"))
         assertEquals(6, uk.pixelinteractor.app.scout.ScoutEngines.order("Brave").distinct().size)
         assertTrue(uk.pixelinteractor.app.scout.ScoutEngines.shouldFallback(0, false))
         assertTrue(uk.pixelinteractor.app.scout.ScoutEngines.shouldFallback(0, true))

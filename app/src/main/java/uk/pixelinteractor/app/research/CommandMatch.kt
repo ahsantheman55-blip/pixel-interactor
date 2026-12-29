@@ -30,7 +30,11 @@ object CommandMatch {
         val lower = text.lowercase()
         when {
             lower.startsWith("watson command ") -> text = text.substring(15).trim()
-            lower.startsWith("question starts ") -> text = "search " + text.substring(16).trim()
+            lower.startsWith("question starts ") -> {
+                val rest = text.substring(16).trim()
+                text = if (uk.pixelinteractor.app.talk.AskRoute.isAsk(rest) || uk.pixelinteractor.app.talk.AskRoute.named(rest) != null) rest
+                else "search $rest"
+            }
             lower.startsWith("next part ") -> text = text.substring(10).trim()
             lower == "send question now" -> text = "end all"
             lower == "cancel question now" -> text = "scratch that"

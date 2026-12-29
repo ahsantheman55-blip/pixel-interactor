@@ -31,6 +31,7 @@ object LoopClean {
                 LoopPunct.isCancel(candidate)
         }
         if (literal != null) return literal
+        ranked.firstOrNull { uk.pixelinteractor.app.talk.AskRoute.mentionsAi(it) }?.let { return it }
         return ranked.firstOrNull { candidate ->
             LoopGate.isShortCommand(candidate) ||
                 LoopGate.opener(candidate) != null ||

@@ -96,6 +96,7 @@ object LoopGate {
         if (LoopPunct.hasEndAll(text) || LoopPunct.hasFullStop(text) || LoopPunct.isCancel(text)) return true
         val extra = LoopPunct.normal(text)
         if (extra.startsWith("ask ") || extra.startsWith("watson command ") || extra.startsWith("question starts ")) return true
+        if (uk.pixelinteractor.app.talk.AskRoute.isAsk(text)) return true
         if (extra in setOf(
                 "bring this back", "next ai", "back to watson", "phone navigation", "end phone navigation",
                 "curation mode", "what have i got", "follow that lead", "next lead", "whats left to check",

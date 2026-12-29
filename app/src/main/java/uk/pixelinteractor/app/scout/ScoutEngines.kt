@@ -1,7 +1,7 @@
 package uk.pixelinteractor.app.scout
 
 object ScoutEngines {
-    val defaultOrder = listOf("Google", "Mojeek", "OpenAlex", "Brave", "Bing", "DuckDuckGo")
+    val defaultOrder = listOf("Google", "Mojeek", "OpenAlex", "Brave", "DuckDuckGo", "Bing")
 
     data class Named(val engine: String, val topic: String)
 

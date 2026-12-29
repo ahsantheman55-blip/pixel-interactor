@@ -220,6 +220,7 @@ class ScoutListenSession(
                         "must include", "exclude", "pdf only", "make it exact",
                         "Mojeek", "OpenAlex", "open alex", "Brave", "Bing", "DuckDuckGo", "Watson",
                         "search", "curator", "news", "entertainment", "short", "lengthy",
+                        "Grok", "ask Grok", "Gemini", "Claude", "ChatGPT", "Perplexity",
                         "pause reading", "carry on", "keep reading", "save this page",
                         "join next pages", "gather today's research", "share today's research"
                     )

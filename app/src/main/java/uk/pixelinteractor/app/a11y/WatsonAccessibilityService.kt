@@ -175,13 +175,50 @@ class WatsonAccessibilityService : AccessibilityService() {
     fun tapNamed(name: String, omitLinkWord: Boolean): String {
         val match = NodeWalker.bestMatch(nodes(), name) { it.clickable || it.editable || it.label.isNotBlank() }
             ?: return "I cannot find $name on this screen. The other app has to expose that control."
+        return tapNode(match)
+    }
+
+    fun tapNode(match: ScreenNode): String {
         val target = NodeWalker.clickableSelfOrParent(match.node) ?: match.node
-        val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
-            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        return if (clicked) {
-            if (omitLinkWord) "Opening ${match.label}." else "Opening ${match.label}."
-        } else {
-            "The other app did not accept the tap on ${match.label}."
+        val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (clicked) return "Tapped ${match.label.ifBlank { "that control" }}."
+        val bounds = match.bounds
+        val gestured = tapAt(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+        return if (gestured) "Tapped ${match.label.ifBlank { "that control" }}."
+        else "I could not tap ${match.label.ifBlank { "that control" }}."
+    }
+
+    fun tapAt(x: Float, y: Float): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 80)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun enterText(node: AccessibilityNodeInfo, value: String, append: Boolean = false): Boolean {
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val current = node.text?.toString().orEmpty()
+        val next = if (append) current + value else value
+        if (setText(node, next)) return true
+        return try {
+            val clip = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clip.setPrimaryClip(android.content.ClipData.newPlainText("Watson", next))
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun swipeDir(direction: String): Boolean {
+        val metrics = resources.displayMetrics
+        val cx = metrics.widthPixels * 0.5f
+        val cy = metrics.heightPixels * 0.55f
+        val dx = metrics.widthPixels * 0.35f
+        val dy = metrics.heightPixels * 0.28f
+        return when (direction) {
+            "left" -> swipe(cx + dx, cy, cx - dx, cy, 280)
+            "right" -> swipe(cx - dx, cy, cx + dx, cy, 280)
+            "up" -> swipe(cx, cy + dy, cx, cy - dy, 280)
+            else -> swipe(cx, cy - dy, cx, cy + dy, 280)
         }
     }
 

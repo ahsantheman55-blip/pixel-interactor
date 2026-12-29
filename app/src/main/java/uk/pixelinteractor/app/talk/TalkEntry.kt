@@ -25,7 +25,7 @@ object TalkEntry {
     )
 
     fun prepare(raw: String): Prepared {
-        val rewritten = CommandMatch.unwrap(raw.trim())
+        val rewritten = AskRoute.rewrite(CommandMatch.unwrap(raw.trim()))
         val cleaned = LoopClean.clean(rewritten)
         return Prepared(raw.trim(), rewritten, cleaned)
     }
