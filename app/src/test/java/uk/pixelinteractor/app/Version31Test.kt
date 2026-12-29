@@ -124,7 +124,7 @@ class Version31Test {
         val quiet = machine.onTick(25000)
         assertFalse(quiet.any { it is ScoutListenMachine.Effect.Recreate })
         val speaking = machine.onSpeaking(true, 30)
-        assertTrue(speaking.any { it is ScoutListenMachine.Effect.Start })
+        assertTrue(speaking.any { it is ScoutListenMachine.Effect.Cancel })
         assertTrue(LoopPunct.isInterrupt("Watson stop."))
         assertEquals("stop", LoopPunct.normal("Stop."))
     }

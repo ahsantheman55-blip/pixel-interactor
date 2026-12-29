@@ -83,7 +83,7 @@ class ScoutListenSession(
         if (Build.VERSION.SDK_INT >= 26) audio.unregisterAudioPlaybackCallback(playback)
     }
 
-    fun speaking(active: Boolean) = dispatch(machine.onSpeaking(active, now()))
+    fun speaking(active: Boolean, readingDocument: Boolean = false) = dispatch(machine.onSpeaking(active, now(), readingDocument))
     fun pending(active: Boolean) = dispatch(machine.onPending(active, now()))
     fun machine(): ScoutListenMachine = machine
     fun setDictating(active: Boolean) = machine.setDictating(active)
@@ -101,6 +101,7 @@ class ScoutListenSession(
                     uk.pixelinteractor.app.speech.Chime.quoteReminder()
                 }
                 is ScoutListenMachine.Effect.Send -> deliver(effect.text)
+                is ScoutListenMachine.Effect.Commit -> deliver(effect.text, dictationCommit = true)
                 is ScoutListenMachine.Effect.Speak -> onSpeak(effect.text)
                 is ScoutListenMachine.Effect.Status -> onStatus(effect.text)
                 is ScoutListenMachine.Effect.Later -> {
@@ -117,22 +118,20 @@ class ScoutListenSession(
         }
     }
 
-    private fun deliver(text: String) {
+    private fun deliver(text: String, dictationCommit: Boolean = false) {
         val cleaned = LoopClean.clean(text)
         val command = machine.dictating || commandOrTrigger(cleaned) || LoopGate.accepts(cleaned, false, false) || cleaned.lowercase().contains("search google")
-        val accepted = machine.acceptHeard(cleaned, speechBeganDuringTalkBack, command)
-        machine.markTurnDone()
+        val accepted = ListenFilter.accept(
+            cleaned,
+            interruptListen = machine.interruptListen,
+            lastSpoken = lastSpoken(),
+            command = command,
+            overlappedTalkBack = speechBeganDuringTalkBack,
+            dictationCommit = dictationCommit
+        )
+        if (!dictationCommit) machine.markTurnDone()
         speechBeganDuringTalkBack = false
         if (accepted == null) {
-            onStatus("Ignored")
-            return
-        }
-        if (machine.interruptListen) {
-            if (!LoopPunct.isInterrupt(accepted) || ScoutListenMachine.matchesLastSpoken(accepted, lastSpoken())) {
-                onStatus("Ignored")
-                return
-            }
-        } else if (!command && ScoutListenMachine.matchesLastSpoken(accepted, lastSpoken())) {
             onStatus("Ignored")
             return
         }

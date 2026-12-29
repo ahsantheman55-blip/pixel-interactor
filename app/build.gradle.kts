@@ -11,7 +11,7 @@ android {
         applicationId = "com.ahsan.watson087"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
+        versionCode = 33
         versionName = "0.9.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

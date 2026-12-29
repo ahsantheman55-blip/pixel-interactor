@@ -112,6 +112,8 @@ class TalkController(
     private val joinedUrls = mutableSetOf<String>()
     private var pageNextUrl = ""
     private var currentTopic = ""
+    var readingDocument: Boolean = false
+        private set
     var onDictating: ((Boolean) -> Unit)? = null
     var shareFile: ((java.io.File) -> Unit)? = null
 
@@ -1433,11 +1435,13 @@ class TalkController(
         if (sectionIndex >= parts.size) {
             speak("That is the end of the page.")
             keepReading = false
+            readingDocument = false
             return
         }
         lastChunk = parts[sectionIndex]
         lastChunkStart = sectionIndex
         lastChunkEnd = sectionIndex + 1
+        readingDocument = true
         speak(lastChunk)
         sectionIndex += 1
         readingPaused = false
@@ -1451,6 +1455,7 @@ class TalkController(
     fun interruptReading() {
         keepReading = false
         readingPaused = true
+        readingDocument = false
         stopSpeech()
         speak("Stopped.")
     }
@@ -1507,6 +1512,7 @@ class TalkController(
             "pause reading" -> {
                 keepReading = false
                 readingPaused = true
+                readingDocument = false
                 stopSpeech()
                 speak("Paused reading.")
                 return true
@@ -1517,6 +1523,7 @@ class TalkController(
                     return true
                 }
                 readingPaused = false
+                readingDocument = true
                 speak(lastChunk.ifBlank { "Carrying on." })
                 return true
             }

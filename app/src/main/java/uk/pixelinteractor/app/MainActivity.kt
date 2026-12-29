@@ -303,7 +303,7 @@ class MainActivity : AppCompatActivity() {
                 val speaking = WatsonSession.ready && WatsonSession.tts.speaking
                 if (speaking != lastSpeaking) {
                     lastSpeaking = speaking
-                    scoutListen?.speaking(speaking)
+                    scoutListen?.speaking(speaking, talk?.readingDocument == true)
                     if (!speaking) talk?.onSpeechIdle()
                 }
                 status.postDelayed(this, 200)

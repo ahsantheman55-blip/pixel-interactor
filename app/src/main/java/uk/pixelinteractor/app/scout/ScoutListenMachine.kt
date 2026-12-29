@@ -22,6 +22,7 @@ class ScoutListenMachine(
         data object Haptic : Effect()
         data object Beep : Effect()
         data class Send(val text: String) : Effect()
+        data class Commit(val text: String) : Effect()
         data class Speak(val text: String) : Effect()
         data class Status(val text: String) : Effect()
         data class Later(val delayMs: Long) : Effect()
@@ -93,22 +94,27 @@ class ScoutListenMachine(
         return listOf(Effect.Stop)
     }
 
-    fun onSpeaking(active: Boolean, now: Long): List<Effect> {
+    fun onSpeaking(active: Boolean, now: Long, readingDocument: Boolean = false): List<Effect> {
         speaking = active
         if (active) {
             val pendingText = joined()
             clearHeard()
             clearQuoteWait()
             generation += 1
-            interruptListen = true
+            interruptListen = readingDocument
             val effects = mutableListOf<Effect>(Effect.Cancel)
-            if (dictating && pendingText.isNotBlank()) effects += Effect.Send(pendingText)
-            effects += Effect.Start
+            if (dictating && pendingText.isNotBlank()) effects += Effect.Commit(pendingText)
+            if (readingDocument) effects += Effect.Start
             return effects
         }
         interruptListen = false
+        clearHeard()
         speechEndedAt = now
         generation += 1
+        hardErrors = 0
+        failureStartedAt = 0
+        backoffUntil = 0
+        if (phase == Phase.BACKOFF) phase = if (sleeping) Phase.SLEEP else Phase.LISTENING
         return listOf(Effect.Cancel, Effect.Later(resumeMs))
     }
 
@@ -165,6 +171,9 @@ class ScoutListenMachine(
     fun onPartial(text: String, now: Long, gen: Int): List<Effect> {
         if (gen != generation || text.isBlank()) return emptyList()
         lastCallbackAt = now
+        if (interruptListen) {
+            return if (LoopPunct.isInterrupt(text)) listOf(Effect.Send(LoopClean.clean(text))) else emptyList()
+        }
         partial = LoopClean.clean(text)
         heard = joined()
         noteSpeech(now)
@@ -211,6 +220,11 @@ class ScoutListenMachine(
     fun onFinal(text: String, now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
+        if (interruptListen) {
+            clearHeard()
+            return if (LoopPunct.isInterrupt(text)) listOf(Effect.Send(LoopClean.clean(text)), Effect.Start)
+            else listOf(Effect.Start)
+        }
         if (text.isNotBlank()) {
             partial = LoopClean.clean(text)
             commitPartial()
@@ -231,6 +245,10 @@ class ScoutListenMachine(
     fun onSilenceEnd(now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
+        if (interruptListen) {
+            clearHeard()
+            return reconnect(now, 700)
+        }
         if (partial.isNotBlank()) commitPartial()
         if (joined().isBlank()) {
             return reconnect(now, 700)
@@ -248,6 +266,10 @@ class ScoutListenMachine(
     fun onError(hard: Boolean, reason: String, now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
+        if (interruptListen) {
+            clearHeard()
+            return reconnect(now, 700)
+        }
         if (!hard) {
             if (partial.isNotBlank()) commitPartial()
             return reconnect(now, 700)

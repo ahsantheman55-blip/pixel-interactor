@@ -46,7 +46,12 @@ class ListenSessionDriver(
         private set
 
     fun foreground(now: Long) = apply(machine.onForeground(now), now)
-    fun speaking(active: Boolean, now: Long) = apply(machine.onSpeaking(active, now), now)
+    fun speaking(active: Boolean, now: Long, readingDocument: Boolean = false) =
+        apply(machine.onSpeaking(active, now, readingDocument), now)
+
+    fun partial(text: String, now: Long) = apply(machine.onPartial(text, now, machine.generation), now)
+
+    fun silenceError(now: Long) = apply(machine.onError(false, "silence", now, machine.generation), now)
     fun pending(active: Boolean, now: Long) = apply(machine.onPending(active, now), now)
     fun tick(now: Long) = apply(machine.onTick(now), now)
 
@@ -55,7 +60,7 @@ class ListenSessionDriver(
         if (!book.listening || !book.isLive(book.listenerGeneration, machine.generation)) return false
         book.markStopped()
         apply(machine.onFinal(text, now, machine.generation), now)
-        return delivered.isNotEmpty() && delivered.last() == text
+        return delivered.contains(text)
     }
 
     fun recoverIfStale(now: Long): Boolean {
@@ -75,8 +80,26 @@ class ListenSessionDriver(
                 }
                 ScoutListenMachine.Effect.Recreate -> book.markStopped()
                 is ScoutListenMachine.Effect.Send -> {
+                    val accepted = ListenFilter.accept(
+                        effect.text,
+                        interruptListen = machine.interruptListen,
+                        lastSpoken = "",
+                        command = true,
+                        overlappedTalkBack = false
+                    )
                     machine.markTurnDone()
-                    delivered += effect.text
+                    if (accepted != null) delivered += accepted
+                }
+                is ScoutListenMachine.Effect.Commit -> {
+                    val accepted = ListenFilter.accept(
+                        effect.text,
+                        interruptListen = machine.interruptListen,
+                        lastSpoken = "",
+                        command = true,
+                        overlappedTalkBack = false,
+                        dictationCommit = true
+                    )
+                    if (accepted != null) delivered += accepted
                 }
                 is ScoutListenMachine.Effect.Later -> {
                     val gen = machine.generation
