@@ -98,7 +98,7 @@ object ScoutRouter {
         val lower = plain.lowercase().replace("'", " ").replace("'", " ")
         val collection = isCollection(raw)
         val markers = mutableListOf<Marker>()
-        if (!collection) findEngine(lower, plain)?.let { markers += it }
+        findEngine(lower, plain)?.let { markers += it }
         markers += findDates(lower)
         markers += findPhrases(lower, negativeCriteria, "criteria", "exclude")
         markers += findPhrases(lower, positiveCriteria, "criteria", "include")
@@ -179,8 +179,13 @@ object ScoutRouter {
     fun familyAllowedSpoken(raw: String): Boolean {
         val route = parse(raw)
         if (route.engine != null) return true
-        if (route.sites.isNotEmpty()) return true
-        if (!route.familyPresent()) return false
+        if (!route.familyPresent() && route.sites.isEmpty()) return false
+        if (route.sites.isNotEmpty() && !route.familyPresent()) {
+            val lower = TalkNormal(raw)
+            if (ScoutGate.matchedTrigger(raw) != null) return true
+            val first = lower.split(" ").firstOrNull().orEmpty()
+            return first in setOf("what", "why", "how", "who", "when", "where", "which", "is", "are", "does", "did", "can", "could", "should", "would")
+        }
         if (markerNearStart(raw)) return true
         val lower = TalkNormal(raw)
         if (ScoutGate.matchedTrigger(raw) != null) return true

@@ -304,11 +304,19 @@ $MATCHER
     var text=((document.body && document.body.innerText)||'').toLowerCase();
     return href.indexOf('consent')>=0 || text.indexOf('before you continue')>=0 || text.indexOf('accept all')>=0;
   }
-  function blockedPage(){
-    var href=(location.href||'').toLowerCase();
+  function pageAddress(){
+    return ((location.hostname||'')+(location.pathname||'')).toLowerCase();
+  }
+  function captchaUrl(){
+    var address=pageAddress();
+    return address.indexOf('sorry')>=0 || address.indexOf('captcha')>=0 || address.indexOf('recaptcha')>=0;
+  }
+  function blockedSignals(){
     var text=((document.body && document.body.innerText)||'').toLowerCase();
-    var hay=href+' '+text;
-    return hay.indexOf('recaptcha')>=0 || hay.indexOf('unusual traffic')>=0 || hay.indexOf('are you a robot')>=0 || hay.indexOf('challenge')>=0 || !!document.querySelector('.g-recaptcha, #captcha, iframe[src*="recaptcha"]');
+    return text.indexOf('recaptcha')>=0 || text.indexOf('unusual traffic')>=0 || text.indexOf('are you a robot')>=0 || !!document.querySelector('.g-recaptcha, #captcha, iframe[src*="recaptcha"]');
+  }
+  function blockedPage(){
+    return captchaUrl() || (hits.length===0 && blockedSignals());
   }
   var hits=[];
   var seen={};

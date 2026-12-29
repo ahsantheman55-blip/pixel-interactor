@@ -158,11 +158,6 @@ class ScoutListenMachine(
         if (!speechStarted) ambient = (ambient * 0.8f) + (level * 0.2f)
         val loud = level >= ambient + 2.0f
         if (speechStarted && !speechEnded && loud) lastSpeechAt = now
-        if (quoteClosed && loud) {
-            quoteBeeped = false
-            quoteBeepAt = 0
-            noteSpeech(now)
-        }
         return emptyList()
     }
 

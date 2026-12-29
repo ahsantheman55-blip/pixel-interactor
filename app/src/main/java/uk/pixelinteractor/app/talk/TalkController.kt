@@ -179,13 +179,30 @@ class TalkController(
     }
 
     private fun isAppCommand(kind: TalkCommands.Kind): Boolean {
-        return kind !in setOf(
-            TalkCommands.Kind.RESEARCH,
-            TalkCommands.Kind.CHOOSE,
-            TalkCommands.Kind.SELECT_FROM,
-            TalkCommands.Kind.PICK,
-            TalkCommands.Kind.CLICK,
-            TalkCommands.Kind.NEW_SEARCH
+        return kind in setOf(
+            TalkCommands.Kind.STOP,
+            TalkCommands.Kind.HELP,
+            TalkCommands.Kind.MORE_RESULTS,
+            TalkCommands.Kind.SCOUT_TROUBLE,
+            TalkCommands.Kind.BACK,
+            TalkCommands.Kind.FORWARD,
+            TalkCommands.Kind.RELOAD,
+            TalkCommands.Kind.NEXT,
+            TalkCommands.Kind.PREVIOUS,
+            TalkCommands.Kind.AGAIN,
+            TalkCommands.Kind.HEADINGS,
+            TalkCommands.Kind.JUMP_HEADING,
+            TalkCommands.Kind.LINKS,
+            TalkCommands.Kind.MORE_LINKS,
+            TalkCommands.Kind.VOLUME_UP,
+            TalkCommands.Kind.VOLUME_DOWN,
+            TalkCommands.Kind.SET_VOLUME,
+            TalkCommands.Kind.MUTE,
+            TalkCommands.Kind.SAVE_THIS,
+            TalkCommands.Kind.SAVE_PAGE,
+            TalkCommands.Kind.READ_NOTES,
+            TalkCommands.Kind.DELETE_NOTE,
+            TalkCommands.Kind.GO_TO
         )
     }
 
@@ -210,9 +227,16 @@ class TalkController(
             )
             TalkCommands.Kind.GO_TO -> goTo(command.argument)
             TalkCommands.Kind.WEB_SEARCH -> research(command.argument, webOnly = true)
-            TalkCommands.Kind.BACK -> if (driver.back()) speak("Going back.") else speak("There is no previous page.")
-            TalkCommands.Kind.FORWARD -> if (driver.forward()) speak("Going forward.") else speak("There is no next page.")
+            TalkCommands.Kind.BACK -> {
+                ignoreSearchPages = false
+                if (driver.back()) speak("Going back.") else speak("There is no previous page.")
+            }
+            TalkCommands.Kind.FORWARD -> {
+                ignoreSearchPages = false
+                if (driver.forward()) speak("Going forward.") else speak("There is no next page.")
+            }
             TalkCommands.Kind.RELOAD -> {
+                ignoreSearchPages = false
                 if (!needPage()) return
                 lastSpokenUrl = ""
                 driver.reload()
@@ -531,6 +555,7 @@ class TalkController(
             driver.open(it.url)
             return
         }
+        ignoreSearchPages = false
         if (driver.pageOpen) {
             driver.refresh { snap ->
                 links = snap?.links ?: links

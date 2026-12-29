@@ -212,7 +212,7 @@ object ScoutGate {
         val trigger = matchedTrigger(parsed.plain.ifBlank { raw })
         var text = if ((route.familyPresent() || route.sites.isNotEmpty()) && !route.navigation) route.core else parsed.plain
         text = stripFraming(text, trigger?.first)
-        if (route.engine != null) text = ScoutEngines.stripEngine(raw).ifBlank { text }
+        if (text.lowercase().startsWith("for ")) text = text.substring(4).trim()
         if (!route.familyPresent() || route.navigation) {
             text = text.replace(Regex("(?i)\\bsearch google\\b"), " ")
         }
