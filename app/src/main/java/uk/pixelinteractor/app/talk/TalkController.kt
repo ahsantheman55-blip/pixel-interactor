@@ -48,6 +48,7 @@ class TalkController(
     private var scoutOffset = 0
     private var lastScoutQuery = ""
     private var lastScoutEngine = ""
+    private var pendingScoutSerp = false
     private var expectedUntil = 0L
     var statusOnly: ((String) -> Unit)? = null
 
@@ -90,13 +91,18 @@ class TalkController(
         cancelSerp()
         val fallback = TalkCommands.scoutFallback(text, driver.pageOpen, listMode.isNotBlank())
         if (fallback != null) {
+            val expected = consumeExpected()
+            if (spoken && !spokenFallbackAllowed(text, expected)) {
+                statusOnly?.invoke("Ignored")
+                return
+            }
             scout(fallback)
             return
         }
         val command = TalkCommands.parse(text)
         if (command.kind != TalkCommands.Kind.PICK) lastClear = false
         if (command.kind == TalkCommands.Kind.RESEARCH) {
-            val expected = System.currentTimeMillis() < expectedUntil
+            val expected = consumeExpected()
             if (spoken && !uk.pixelinteractor.app.scout.ScoutGate.acceptsSpoken(text, expected)) {
                 statusOnly?.invoke("Ignored")
                 return
@@ -112,8 +118,11 @@ class TalkController(
             TalkCommands.Kind.HELP -> speak(helpText())
             TalkCommands.Kind.MORE_RESULTS -> moreResults()
             TalkCommands.Kind.NEW_SEARCH -> {
-                expectedUntil = System.currentTimeMillis() + 20000
-                speak("Go ahead.")
+                if (command.argument.isNotBlank()) scout(command.argument)
+                else {
+                    expectedUntil = System.currentTimeMillis() + 20000
+                    speak("Go ahead.")
+                }
             }
             TalkCommands.Kind.SCOUT_TROUBLE -> speak(
                 if (lastScoutQuery.isBlank()) "No scout search is open. Say search Google and the topic to try the web."
@@ -191,15 +200,15 @@ class TalkController(
         onBusy(true)
         background {
             try {
-                val report = uk.pixelinteractor.app.scout.ScoutSearch.run(usable.query.ifBlank { phrase }, usable, openAlexKey(), rules)
+                val report = uk.pixelinteractor.app.scout.ScoutSearch.run(usable.query.ifBlank { phrase }, usable, openAlexKey(), rules, lastScoutQuery)
                 main.post {
-                    onBusy(false)
                     lastScoutEngine = report.engine
                     lastScoutQuery = report.query
-                    if (report.hits.isEmpty()) {
-                        startSerp(report.query, usable, webOnly = true, goTo = false)
+                    if (report.needsWebPage || report.hits.isEmpty()) {
+                        startSerp(report.query, usable, webOnly = true, goTo = false, scout = true)
                         return@post
                     }
+                    onBusy(false)
                     scoutHits = report.hits
                     scoutOffset = 0
                     showScoutPage()
@@ -223,7 +232,8 @@ class TalkController(
         listMode = "results"
         val spoken = slice.mapIndexed { i, hit -> "${scoutOffset + i + 1}. ${hit.title}, ${hit.source}" }.joinToString(". ")
         scoutOffset += slice.size
-        speak(spoken + " Say a number to open it.")
+        val more = if (scoutOffset < scoutHits.size) " Say more results to hear more." else ""
+        speak(spoken + " Say a number to open it." + more)
     }
 
     private fun moreResults() {
@@ -349,22 +359,27 @@ class TalkController(
     }
 
     private fun showResults(hits: List<ResearchSearch.Hit>, report: String) {
+        scoutHits = emptyList()
+        scoutOffset = 0
         results = hits.take(5)
         listMode = "results"
         speak(spokenResults(results) + " Say a number to open it. $report".trim())
     }
 
-    private fun startSerp(query: String, filters: CurationEngine.Filters, webOnly: Boolean, goTo: Boolean) {
+    private fun startSerp(query: String, filters: CurationEngine.Filters, webOnly: Boolean, goTo: Boolean, scout: Boolean = false) {
         pendingSerpQuery = ResearchSearch.engineQuery(query, filters)
         pendingSerpWebOnly = webOnly
         pendingGoTo = goTo
+        pendingScoutSerp = scout
         pendingFilters = filters
         serpStage = 0
         serpConsentClicks = 0
         serpGeneration += 1
+        onBusy(true)
         speak("Web results were missing. Loading the search page.")
         driver.open(ResearchSearch.googleUrl(pendingSerpQuery))
         armSerpTimeout(serpGeneration)
+        armSerpBound(serpGeneration)
     }
 
     private fun armSerpTimeout(generation: Int) {
@@ -398,7 +413,7 @@ class TalkController(
             }
             val relevant = uk.pixelinteractor.app.research.WebSearch.keepEngine(
                 hits.map { uk.pixelinteractor.app.research.WebSearch.Hit(it.first, it.second, "") },
-                query
+                uk.pixelinteractor.app.scout.ScoutSearch.relevanceQuery(query)
             )
             if (relevant.isEmpty()) {
                 advanceSerp("empty")
@@ -416,6 +431,26 @@ class TalkController(
             val goTo = pendingGoTo
             pendingSerpQuery = ""
             pendingGoTo = false
+            val scout = pendingScoutSerp
+            pendingScoutSerp = false
+            if (scout) {
+                background {
+                    val web = uk.pixelinteractor.app.scout.ScoutSearch.webFallback(query, pendingFilters, rules)
+                    main.post {
+                        onBusy(false)
+                        if (web.isEmpty()) {
+                            speak("I tried Google, Brave, Mojeek, Bing, DuckDuckGo and web search for $query and they returned no results.")
+                        } else {
+                            scoutHits = web
+                            scoutOffset = 0
+                            lastScoutEngine = "web"
+                            showScoutPage()
+                        }
+                    }
+                }
+                return
+            }
+            onBusy(false)
             if (goTo) {
                 speak("The site could not be found.")
             } else if (leftover.isNotEmpty()) {
@@ -443,11 +478,20 @@ class TalkController(
 
     private fun finishSerp(hits: List<Pair<String, String>>, query: String) {
         pendingSerpQuery = ""
-        val webHits = hits.map { ResearchSearch.Hit(it.first, it.second, "", "web") }
+        val webHits = hits.map {
+            ResearchSearch.Hit(it.first, it.second, "", uk.pixelinteractor.app.scout.ScoutSearch.hostOf(it.second).ifBlank { "web" })
+        }
         val pool = if (pendingSerpWebOnly) webHits else webHits + results.filter { it.source != "web" }
-        val (curated, report) = ResearchSearch.curateHits(pool, pendingFilters, rules, pendingSerpWebOnly)
+        val curated = if (pendingScoutSerp) {
+            uk.pixelinteractor.app.scout.ScoutSearch.filterScout(pool, pendingFilters, rules)
+        } else {
+            ResearchSearch.curateHits(pool, pendingFilters, rules, pendingSerpWebOnly).first
+        }
+        val scout = pendingScoutSerp
+        pendingScoutSerp = false
+        onBusy(false)
         if (curated.isEmpty()) {
-            speak(if (report.isNotBlank()) report else "The filters removed every result.")
+            speak("The filters removed every result.")
             pendingGoTo = false
             return
         }
@@ -458,7 +502,38 @@ class TalkController(
             driver.open(preferred.url)
             return
         }
-        showResults(curated, report)
+        if (scout) {
+            scoutHits = curated
+            scoutOffset = 0
+            lastScoutEngine = "web"
+            showScoutPage()
+        } else {
+            showResults(curated, "")
+        }
+    }
+
+    private fun consumeExpected(): Boolean {
+        val open = System.currentTimeMillis() < expectedUntil
+        expectedUntil = 0
+        return open
+    }
+
+    private fun spokenFallbackAllowed(text: String, expected: Boolean): Boolean {
+        val lower = text.lowercase().trim()
+        val explicit = listOf("check ", "clear ", "choose ", "select ", "type ")
+        if (explicit.any { lower.startsWith(it) }) return true
+        return uk.pixelinteractor.app.scout.ScoutGate.acceptsSpoken(text, expected)
+    }
+
+    private fun armSerpBound(generation: Int) {
+        main.postDelayed({
+            if (generation == serpGeneration && pendingSerpQuery.isNotBlank()) {
+                pendingSerpQuery = ""
+                pendingScoutSerp = false
+                onBusy(false)
+                speak("The search pages took too long.")
+            }
+        }, 45000)
     }
 
     private fun pick(number: Int) {

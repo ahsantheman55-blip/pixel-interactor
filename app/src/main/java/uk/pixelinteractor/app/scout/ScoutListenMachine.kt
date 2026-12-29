@@ -6,13 +6,15 @@ class ScoutListenMachine(
     val resumeMs: Long = 600,
     val talkBackQuietMs: Long = 600,
     val watchdogMs: Long = 40000,
-    val healthMs: Long = 20000
+    val healthMs: Long = 20000,
+    val maxUtteranceMs: Long = 45000
 ) {
     enum class Phase { OFF, LISTENING, QUOTE_WAIT, SLEEP, BACKOFF }
 
     sealed class Effect {
         data object Start : Effect()
         data object Stop : Effect()
+        data object Cancel : Effect()
         data object Recreate : Effect()
         data object Haptic : Effect()
         data class Send(val text: String) : Effect()
@@ -36,8 +38,16 @@ class ScoutListenMachine(
     private var lastCallbackAt = 0L
     private var lastSpeechAt = 0L
     private var speechStarted = false
+    private var committed = ""
+    private var partial = ""
     private var heard = ""
     private var quoteWaitAt = 0L
+    private var holdUntil = 0L
+    private var utteranceStartedAt = 0L
+    private var speechEnded = false
+    private var ambient = 1.0f
+    private var backoffUntil = 0L
+    private var restartPending = false
     private var hapticArmed = true
     private var hardErrors = 0
     private var lastErrorSpeechAt = Long.MIN_VALUE / 4
@@ -64,8 +74,9 @@ class ScoutListenMachine(
     fun onSpeaking(active: Boolean, now: Long): List<Effect> {
         speaking = active
         if (active) {
+            clearQuoteWait()
             generation += 1
-            return listOf(Effect.Stop)
+            return listOf(Effect.Cancel)
         }
         speechEndedAt = now
         return listOf(Effect.Later(resumeMs))
@@ -74,9 +85,10 @@ class ScoutListenMachine(
     fun onPending(active: Boolean, now: Long): List<Effect> {
         pending = active
         if (active) {
+            clearQuoteWait()
             pendingSince = now
             generation += 1
-            return listOf(Effect.Stop)
+            return listOf(Effect.Cancel)
         }
         return listOf(Effect.Later(resumeMs))
     }
@@ -101,15 +113,16 @@ class ScoutListenMachine(
     fun canStart(now: Long): Boolean {
         if (speaking || pending) return false
         if (speechEndedAt > 0 && now - speechEndedAt < resumeMs) return false
-        if (talkBack && now - talkBackQuietAt < talkBackQuietMs && !allowStartupSample(now)) return false
-        if (talkBack && !startupSampleUsed && now - startedAt <= 60000) return true
         if (talkBack) return false
+        if (talkBackQuietAt > 0 && now - talkBackQuietAt < talkBackQuietMs) return false
+        if (phase == Phase.BACKOFF && now < backoffUntil) return false
         return phase != Phase.OFF
     }
 
     fun onReady(now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
+        hardErrors = 0
         if (sleeping || !hapticArmed) return emptyList()
         hapticArmed = false
         return listOf(Effect.Haptic)
@@ -118,11 +131,14 @@ class ScoutListenMachine(
     fun onPartial(text: String, now: Long, gen: Int): List<Effect> {
         if (gen != generation || text.isBlank()) return emptyList()
         lastCallbackAt = now
-        heard = text.trim()
+        partial = text.trim()
+        heard = joined()
         noteSpeech(now)
-        if (phase == Phase.QUOTE_WAIT) {
-            phase = if (sleeping) Phase.SLEEP else Phase.LISTENING
-            quoteWaitAt = 0
+        if (phase == Phase.QUOTE_WAIT && !ScoutGate.endsWithCloser(heard)) clearQuoteWait()
+        if (ScoutGate.endsWithCloser(heard) && phase != Phase.QUOTE_WAIT) {
+            phase = Phase.QUOTE_WAIT
+            quoteWaitAt = now
+            return listOf(Effect.Later(quoteWaitMs))
         }
         return emptyList()
     }
@@ -130,13 +146,20 @@ class ScoutListenMachine(
     fun onRms(level: Float, now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
-        if (speechStarted && level >= 1.5f) lastSpeechAt = now
-        if (phase == Phase.QUOTE_WAIT && level >= 1.5f) {
-            phase = if (sleeping) Phase.SLEEP else Phase.LISTENING
-            quoteWaitAt = 0
+        if (!speechStarted) ambient = (ambient * 0.8f) + (level * 0.2f)
+        val loud = level >= ambient + 2.0f
+        if (speechStarted && !speechEnded && loud) lastSpeechAt = now
+        if (phase == Phase.QUOTE_WAIT && loud) {
+            clearQuoteWait()
             noteSpeech(now)
         }
         return emptyList()
+    }
+
+    fun onEndOfSpeech(now: Long, gen: Int) {
+        if (gen != generation) return
+        speechEnded = true
+        lastCallbackAt = now
     }
 
     fun onBeginning(now: Long, gen: Int): List<Effect> {
@@ -153,17 +176,23 @@ class ScoutListenMachine(
     fun onFinal(text: String, now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
-        if (text.isNotBlank()) heard = join(heard, text)
+        if (text.isNotBlank()) {
+            partial = text.trim()
+            commitPartial()
+        }
+        heard = joined()
         return finishOrHold(now)
     }
 
     fun onSilenceEnd(now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
-        if (heard.isBlank()) {
+        if (joined().isBlank()) {
             return reconnect(now, 250)
         }
-        return finishOrHold(now)
+        heard = joined()
+        holdUntil = lastSpeechAt + silenceMs
+        return listOf(Effect.Later(250), Effect.Start)
     }
 
     fun onError(hard: Boolean, reason: String, now: Long, gen: Int): List<Effect> {
@@ -178,6 +207,7 @@ class ScoutListenMachine(
             else -> 10000L
         }
         phase = Phase.BACKOFF
+        backoffUntil = now + delay
         generation += 1
         val effects = mutableListOf<Effect>(Effect.Recreate, Effect.Later(delay))
         if (!sleeping && now - lastErrorSpeechAt >= 60000) {
@@ -194,6 +224,13 @@ class ScoutListenMachine(
         if (phase == Phase.QUOTE_WAIT && now - quoteWaitAt >= quoteWaitMs) {
             return deliver(now)
         }
+        if (utteranceStartedAt > 0 && now - utteranceStartedAt >= maxUtteranceMs && joined().isNotBlank()) {
+            return deliver(now)
+        }
+        if (holdUntil > 0 && now >= holdUntil && joined().isNotBlank()) {
+            holdUntil = 0
+            return finishOrHold(now)
+        }
         if ((phase == Phase.LISTENING || phase == Phase.SLEEP) && speechStarted && now - lastSpeechAt >= silenceMs) {
             return finishOrHold(now)
         }
@@ -202,7 +239,7 @@ class ScoutListenMachine(
             lastCallbackAt = now
             return listOf(Effect.Recreate, Effect.Start)
         }
-        if (phase == Phase.BACKOFF && canStart(now)) {
+        if (phase == Phase.BACKOFF && now >= backoffUntil && canStart(now)) {
             phase = if (sleeping) Phase.SLEEP else Phase.LISTENING
             generation += 1
             return listOf(Effect.Start)
@@ -253,8 +290,31 @@ class ScoutListenMachine(
 
     fun markTurnDone() {
         hapticArmed = !sleeping
+        committed = ""
+        partial = ""
         heard = ""
         speechStarted = false
+        speechEnded = false
+        holdUntil = 0
+        utteranceStartedAt = 0
+    }
+
+    fun shouldListen(now: Long): Boolean =
+        phase != Phase.OFF && canStart(now) && (phase == Phase.LISTENING || phase == Phase.SLEEP || phase == Phase.QUOTE_WAIT || phase == Phase.BACKOFF)
+
+    private fun clearQuoteWait() {
+        if (phase == Phase.QUOTE_WAIT) phase = if (sleeping) Phase.SLEEP else Phase.LISTENING
+        quoteWaitAt = 0
+    }
+
+    private fun commitPartial() {
+        if (partial.isBlank()) return
+        committed = if (committed.isBlank()) partial else "$committed $partial"
+        partial = ""
+    }
+
+    private fun joined(): String {
+        return listOf(committed, partial).filter { it.isNotBlank() }.joinToString(" ").replace(Regex("\\s+"), " ").trim()
     }
 
     private fun finishOrHold(now: Long): List<Effect> {
@@ -282,7 +342,9 @@ class ScoutListenMachine(
     }
 
     private fun noteSpeech(now: Long) {
+        if (!speechStarted) utteranceStartedAt = now
         speechStarted = true
+        speechEnded = false
         lastSpeechAt = now
     }
 
@@ -307,34 +369,36 @@ class ScoutListenMachine(
             )
         }
 
+        fun words(raw: String): List<String> =
+            raw.lowercase().replace("dr.", "dr").replace("doctor", "dr")
+                .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                .split(" ").filter { it.isNotBlank() && it != "ok" && it != "hey" }
+
         fun greeting(raw: String): Pair<Boolean, String> {
-            val text = raw.trim()
-            val lower = text.lowercase().replace("dr.", "dr").replace("doctor", "dr")
-            val prefixes = listOf("hello dr watson", "hello watson", "hi watson", "hi dr watson")
-            val hit = prefixes.firstOrNull { lower == it || lower.startsWith("$it ") } ?: return false to text
-            val rest = text.substring(hit.length).trim().trimStart(',', '.', ' ')
-            return true to rest
+            val tokens = words(raw)
+            val prefixes = listOf(listOf("hello", "dr", "watson"), listOf("hello", "watson"), listOf("hi", "watson"), listOf("hi", "dr", "watson"))
+            val hit = prefixes.firstOrNull { tokens.size >= it.size && tokens.take(it.size) == it } ?: return false to raw.trim()
+            return true to tokens.drop(hit.size).joinToString(" ")
         }
 
         fun sleepPhrase(raw: String): Boolean {
-            val lower = raw.lowercase().replace("dr.", "dr").replace(Regex("[^a-z ]"), " ").replace(Regex("\\s+"), " ").trim()
-            return lower in setOf("go to sleep", "go to sleep dr watson", "sleep now", "go to sleep doctor watson")
+            val lower = words(raw).joinToString(" ")
+            return lower in setOf("go to sleep", "go to sleep dr watson", "sleep now")
         }
 
         fun wakePhrase(raw: String): Pair<Boolean, String> {
-            val text = raw.trim()
-            val lower = text.lowercase().replace("dr.", "dr").replace("doctor", "dr")
-            val prefixes = listOf("wake up dr watson", "wake up watson", "wake up")
-            val hit = prefixes.firstOrNull { lower == it || lower.startsWith("$it ") } ?: return false to text
-            val rest = text.drop(hit.length).trim().trimStart(',', '.', ' ')
-            return true to rest
+            val tokens = words(raw)
+            val prefixes = listOf(listOf("wake", "up", "dr", "watson"), listOf("wake", "up", "watson"), listOf("wake", "up"))
+            val hit = prefixes.firstOrNull { tokens.size >= it.size && tokens.take(it.size) == it } ?: return false to raw.trim()
+            return true to tokens.drop(hit.size).joinToString(" ")
         }
 
         fun matchesLastSpoken(heard: String, spoken: String): Boolean {
             if (spoken.isBlank() || heard.isBlank()) return false
             val a = heard.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
             val b = spoken.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-            return a == b || (a.length > 12 && b.contains(a))
+            if (a == b) return true
+            return a.length > 12 && b.contains(a) && a.length * 2 >= b.length
         }
     }
 }

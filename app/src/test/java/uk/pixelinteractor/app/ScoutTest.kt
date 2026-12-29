@@ -72,10 +72,9 @@ class ScoutTest {
         val gen = machine.generation
         assertTrue(machine.onReady(1100, gen).any { it is ScoutListenMachine.Effect.Haptic })
         assertTrue(machine.onReady(1200, gen).none { it is ScoutListenMachine.Effect.Haptic })
-        machine.onPartial("first quote roman law unquote", 1300, gen)
-        val held = machine.onFinal("first quote roman law unquote", 1400, gen)
+        val held = machine.onPartial("first quote roman law unquote", 1300, gen)
         assertTrue(held.any { it is ScoutListenMachine.Effect.Later })
-        machine.onRms(3f, 1600, gen)
+        machine.onRms(8f, 1600, gen)
         assertEquals(ScoutListenMachine.Phase.LISTENING, machine.phase)
         machine.onPartial("first quote roman law unquote in the republic", 1700, gen)
         assertTrue(machine.onTick(2000).none { it is ScoutListenMachine.Effect.Send })
@@ -119,5 +118,55 @@ class ScoutTest {
         val split = TalkBackCheck.splitLevels(listOf(2f to true, 6f to false))
         assertEquals(listOf(2f), split.first)
         assertEquals(listOf(6f), split.second)
+    }
+
+    @Test
+    fun reviewFixes() {
+        val openAlex = uk.pixelinteractor.app.talk.ResearchSearch.Hit("Paper", "https://example.org/p", "Journal", "OpenAlex")
+        val kept = ScoutSearch.filterScout(
+            listOf(openAlex),
+            uk.pixelinteractor.app.research.CurationEngine.Filters("paper"),
+            uk.pixelinteractor.app.research.RuleBook(java.io.File.createTempFile("rules", ".json"))
+        )
+        assertEquals("OpenAlex", kept.single().source)
+        val parsed = ScoutSearch.parseOpenAlex(
+            """{"results":[{"display_name":"OA","open_access":{"is_oa":true,"oa_url":null},"doi":"null","primary_location":{"landing_page_url":"https://example.org/oa","source":{"display_name":"Nature"}}},{"display_name":"Closed","open_access":{"is_oa":false,"oa_url":null},"primary_location":{"landing_page_url":"https://example.org/closed"}}]}"""
+        )
+        assertEquals("https://example.org/oa", parsed.first().url)
+        assertEquals("Nature", parsed.first().source)
+        assertTrue(ScoutSearch.relatedEnough(listOf(openAlex.copy(title = "Roman law")), "roman law best free materials"))
+        assertEquals("roman law", ScoutSearch.relevanceQuery("roman law best free roman materials"))
+        assertTrue(ScoutGate.buildQuery("what is metaphysics").keywords.contains("metaphysics"))
+        assertFalse(ScoutGate.buildQuery("what is metaphysics").keywords.contains("what"))
+        assertTrue(ScoutGate.relatedFields("warm lawn").isEmpty())
+        assertTrue(ScoutGate.buildQuery("find cricket").hobby)
+        assertFalse(ScoutGate.buildQuery("find cricketball").hobby)
+        assertEquals(listOf("Kasparov"), ScoutGate.parseQuotes("first quote, quote, Kasparov, unquote.").quotes)
+        assertEquals("", ScoutGate.buildQuery("first quote Kasparov unquote").keywords)
+        assertEquals("chess", ScoutListenMachine.greeting("hello doctor Watson chess").second)
+        assertEquals("chess", ScoutListenMachine.greeting("hey, hello Dr Watson, chess").second)
+        assertTrue(ScoutListenMachine.sleepPhrase("ok go to sleep"))
+        assertFalse(ScoutListenMachine.matchesLastSpoken("links", "Opened the page. links are ready"))
+        val machine = ScoutListenMachine()
+        machine.onForeground(1)
+        val gen = machine.generation
+        machine.onPartial("roman", 10, gen)
+        machine.onFinal("roman law", 20, gen)
+        machine.onSpeaking(true, 30)
+        assertEquals(ScoutListenMachine.Phase.LISTENING, machine.phase)
+        val backoff = ScoutListenMachine()
+        backoff.onForeground(1)
+        backoff.onError(true, "network", 100, backoff.generation)
+        assertFalse(backoff.canStart(200))
+        assertTrue(backoff.onTick(200).none { it is ScoutListenMachine.Effect.Start })
+        val quote = ScoutListenMachine()
+        quote.onForeground(1)
+        quote.onPartial("first quote kasparov unquote", 10, quote.generation)
+        assertEquals(ScoutListenMachine.Phase.QUOTE_WAIT, quote.phase)
+        quote.onSpeaking(true, 20)
+        assertTrue(quote.phase != ScoutListenMachine.Phase.QUOTE_WAIT)
+        assertEquals(TalkCommands.Kind.NEW_SEARCH, TalkCommands.parse("new search roman law").kind)
+        assertEquals("roman law", TalkCommands.parse("new search roman law").argument)
+        assertTrue(ScoutGate.acceptsSpoken("search Google", false))
     }
 }

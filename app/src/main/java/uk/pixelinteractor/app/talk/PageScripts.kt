@@ -326,6 +326,11 @@ $MATCHER
     if(link) add(title, link.href);
   });
   [].slice.call(document.querySelectorAll('a.result__a')).forEach(function(a){ add(a.innerText, a.href); });
+  [].slice.call(document.querySelectorAll('.snippet a, [data-type=web] a')).forEach(function(a){
+    var title=(a.innerText||'').trim();
+    if(title.length>=4) add(title, a.href);
+  });
+  [].slice.call(document.querySelectorAll('ul.results-standard h2 a, a.title')).forEach(function(a){ add(a.innerText, a.href); });
   if(!hits.length){
     [].slice.call(document.querySelectorAll('a[href]')).forEach(function(a){ add(a.innerText, a.href); });
   }

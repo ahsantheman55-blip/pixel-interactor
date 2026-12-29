@@ -23,15 +23,16 @@ class ScoutListenSession(
     private val onHaptic: () -> Unit,
     private val lastSpoken: () -> String,
     private val commandOrTrigger: (String) -> Boolean
-) : RecognitionListener {
+) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
-    private var segmentedFailed = false
+    private var restartScheduled = false
     private var talkBackPlaying = false
-    private var overlapped = false
+    private var speechBeganDuringTalkBack = false
+    private var userSpeaking = false
     private var headphones = false
     private var warned = false
     private val samples = mutableListOf<Pair<Float, Boolean>>()
@@ -41,10 +42,12 @@ class ScoutListenSession(
     private var periodOverlaps = 0
     private var periodBeginnings = 0
     private var overlapDetected = false
+    private var sessionGeneration = 0
 
     private val tick = object : Runnable {
         override fun run() {
             dispatch(machine.onTick(now()))
+            if (machine.shouldListen(now()) && !listening && !restartScheduled) startRecognizer()
             main.postDelayed(this, 200)
         }
     }
@@ -81,50 +84,55 @@ class ScoutListenSession(
         for (effect in effects) {
             when (effect) {
                 ScoutListenMachine.Effect.Start -> startRecognizer()
-                ScoutListenMachine.Effect.Stop -> stopRecognizer()
-                ScoutListenMachine.Effect.Recreate -> {
-                    destroy()
-                }
+                ScoutListenMachine.Effect.Stop -> cancelRecognizer()
+                ScoutListenMachine.Effect.Cancel -> cancelRecognizer()
+                ScoutListenMachine.Effect.Recreate -> destroy()
                 ScoutListenMachine.Effect.Haptic -> onHaptic()
                 is ScoutListenMachine.Effect.Send -> deliver(effect.text)
                 is ScoutListenMachine.Effect.Speak -> onSpeak(effect.text)
                 is ScoutListenMachine.Effect.Status -> onStatus(effect.text)
-                is ScoutListenMachine.Effect.Later -> main.postDelayed({
-                    if (machine.canStart(now()) && !listening) startRecognizer()
-                }, effect.delayMs)
+                is ScoutListenMachine.Effect.Later -> {
+                    restartScheduled = true
+                    val gen = machine.generation
+                    main.postDelayed({
+                        restartScheduled = false
+                        if (gen == machine.generation && machine.canStart(now()) && !listening) startRecognizer()
+                    }, effect.delayMs)
+                }
             }
         }
     }
 
     private fun deliver(text: String) {
-        val accepted = machine.acceptHeard(
-            text,
-            overlappedTalkBack = overlapped,
-            commandOrTrigger = commandOrTrigger(text)
-        )
-        overlapped = false
+        val command = commandOrTrigger(text) || text.lowercase().contains("search google")
+        val accepted = machine.acceptHeard(text, speechBeganDuringTalkBack, command)
         machine.markTurnDone()
+        speechBeganDuringTalkBack = false
         if (accepted == null) {
             onStatus("Ignored")
-            startRecognizer()
             return
         }
-        if (ScoutListenMachine.matchesLastSpoken(accepted, lastSpoken())) {
+        if (!command && ScoutListenMachine.matchesLastSpoken(accepted, lastSpoken())) {
             onStatus("Ignored")
-            startRecognizer()
             return
         }
-        if (samples.any { !it.second }) {
-            speechLevels += TalkBackCheck.typical(samples.filter { !it.second }.map { it.first })
+        if (speechLevels.isNotEmpty()) {
+            // levels already recorded while the user was speaking
         }
         onSend(accepted)
     }
 
     private fun startRecognizer() {
-        if (listening || !machine.canStart(now())) return
+        if (listening || restartScheduled || !machine.canStart(now())) return
         if (!SpeechRecognizer.isRecognitionAvailable(app)) return
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(app).also { it.setRecognitionListener(this) }
+        destroy()
+        sessionGeneration = machine.generation
+        samples.clear()
+        speechBeganDuringTalkBack = false
+        userSpeaking = false
+        val gen = sessionGeneration
+        recognizer = SpeechRecognizer.createSpeechRecognizer(app).also {
+            it.setRecognitionListener(SessionListener(gen))
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -133,9 +141,6 @@ class ScoutListenSession(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-            if (Build.VERSION.SDK_INT >= 33 && !segmentedFailed) {
-                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
-            }
         }
         try {
             recognizer?.startListening(intent)
@@ -146,10 +151,10 @@ class ScoutListenSession(
         }
     }
 
-    private fun stopRecognizer() {
+    private fun cancelRecognizer() {
         listening = false
         try {
-            recognizer?.stopListening()
+            recognizer?.cancel()
         } catch (_: Exception) {
         }
     }
@@ -157,6 +162,7 @@ class ScoutListenSession(
     private fun destroy() {
         listening = false
         try {
+            recognizer?.cancel()
             recognizer?.destroy()
         } catch (_: Exception) {
         }
@@ -171,13 +177,13 @@ class ScoutListenSession(
             periodBeginnings = 0
         }
         talkBackPlaying = active
-        if (active && listening) overlapped = true
         dispatch(machine.onTalkBack(active, now()))
     }
 
     private fun closePeriod() {
         if (periodLevels.isEmpty() && periodOverlaps == 0 && periodBeginnings == 0) return
         periods += TalkBackCheck.Period(TalkBackCheck.typical(periodLevels), periodOverlaps, periodBeginnings)
+        while (periods.size > 8) periods.removeAt(0)
         maybeWarn()
     }
 
@@ -203,56 +209,60 @@ class ScoutListenSession(
 
     private fun now() = System.currentTimeMillis()
 
-    override fun onReadyForSpeech(params: Bundle?) {
-        dispatch(machine.onReady(now(), machine.generation))
-    }
+    private inner class SessionListener(private val gen: Int) : RecognitionListener {
+        private fun live() = gen == sessionGeneration && gen == machine.generation
 
-    override fun onBeginningOfSpeech() {
-        if (talkBackPlaying) {
-            periodBeginnings += 1
-            overlapDetected = true
+        override fun onReadyForSpeech(params: Bundle?) {
+            if (!live()) return
+            dispatch(machine.onReady(now(), machine.generation))
         }
-        dispatch(machine.onBeginning(now(), machine.generation))
-    }
 
-    override fun onRmsChanged(rmsdB: Float) {
-        samples += rmsdB to talkBackPlaying
-        if (talkBackPlaying) periodLevels += rmsdB
-        dispatch(machine.onRms(rmsdB, now(), machine.generation))
-    }
-
-    override fun onBufferReceived(buffer: ByteArray?) {}
-    override fun onEndOfSpeech() {}
-
-    override fun onError(error: Int) {
-        listening = false
-        if (Build.VERSION.SDK_INT >= 33 && !segmentedFailed && error == SpeechRecognizer.ERROR_CLIENT) {
-            segmentedFailed = true
-            destroy()
-            startRecognizer()
-            return
+        override fun onBeginningOfSpeech() {
+            if (!live()) return
+            userSpeaking = true
+            if (talkBackPlaying) {
+                speechBeganDuringTalkBack = true
+                periodBeginnings += 1
+                overlapDetected = true
+            }
+            dispatch(machine.onBeginning(now(), machine.generation))
         }
-        val silence = SpeechErrors.isSilence(error)
-        val hard = !silence
-        val reason = "Speech recognition hit a ${SpeechErrors.humanName(error)}."
-        dispatch(machine.onError(hard, reason, now(), machine.generation))
-    }
 
-    override fun onResults(results: Bundle?) {
-        listening = false
-        val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-        dispatch(machine.onFinal(heard, now(), machine.generation))
-    }
+        override fun onRmsChanged(rmsdB: Float) {
+            if (!live()) return
+            samples += rmsdB to talkBackPlaying
+            if (talkBackPlaying) periodLevels += rmsdB
+            if (userSpeaking && !talkBackPlaying) speechLevels += rmsdB
+            dispatch(machine.onRms(rmsdB, now(), machine.generation))
+        }
 
-    override fun onPartialResults(partialResults: Bundle?) {
-        val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-        dispatch(machine.onPartial(heard, now(), machine.generation))
-    }
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {
+            if (!live()) return
+            userSpeaking = false
+            machine.onEndOfSpeech(now(), machine.generation)
+        }
 
-    override fun onEvent(eventType: Int, params: Bundle?) {}
+        override fun onError(error: Int) {
+            if (!live()) return
+            listening = false
+            val silence = SpeechErrors.isSilence(error)
+            dispatch(machine.onError(!silence, "Speech recognition hit a ${SpeechErrors.humanName(error)}.", now(), machine.generation))
+        }
 
-    fun noteDiscardedOverlap() {
-        periodOverlaps += 1
-        overlapDetected = true
+        override fun onResults(results: Bundle?) {
+            if (!live()) return
+            listening = false
+            val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            dispatch(machine.onFinal(heard, now(), machine.generation))
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (!live()) return
+            val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            dispatch(machine.onPartial(heard, now(), machine.generation))
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 }

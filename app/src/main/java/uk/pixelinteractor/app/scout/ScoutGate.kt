@@ -157,13 +157,13 @@ object ScoutGate {
         val text = raw
         var closed = true
         while (i < text.length) {
-            val opener = openerAt(text, i)
+            val opener = if (i == 0 || !text[i - 1].isLetterOrDigit()) openerAt(text, i) else null
             if (opener != null) {
                 var start = i + opener.length
                 start = skipOpeningQuote(text, start)
                 val closer = closerAt(text, start)
                 val end = closer?.first ?: text.length
-                val phrase = text.substring(start, end).trim().trim('"', '“', '”', ' ')
+                val phrase = text.substring(start, end).trim().trim('"', '“', '”', ',', '.', ' ')
                 if (phrase.isNotBlank()) quotes += phrase
                 closed = closer != null
                 i = if (closer != null) closer.first + closer.second else text.length
@@ -192,8 +192,8 @@ object ScoutGate {
     }
 
     fun endsWithCloser(raw: String): Boolean {
-        val lower = raw.lowercase().trim().trimEnd('.', '!', '?')
-        return closers.any { lower.endsWith(it) } || raw.trim().endsWith('"') || raw.trim().endsWith('”')
+        val lower = raw.lowercase().trim().trimEnd('.', '!', '?', ',', ';', ':')
+        return closers.any { lower.endsWith(it) } || raw.trim().trimEnd('.', ',', '!', '?').endsWith('"') || raw.trim().endsWith('”')
     }
 
     fun buildQuery(raw: String): Query {
@@ -203,18 +203,25 @@ object ScoutGate {
         var text = parsed.plain
         text = stripFraming(text, trigger?.first)
         text = text.replace(Regex("(?i)\\bsearch google\\b"), " ")
-        val context = contextBits(text)
-        val keywords = (meaningful(text) + context).distinct().joinToString(" ").trim()
-            .ifBlank { meaningful(parsed.plain).joinToString(" ") }
-        val subject = keywords.split(" ").filter { it.length > 2 }.take(4).joinToString(" ").ifBlank { keywords }
-        val hobby = hobbies.any { normal(raw).contains(it) || keywords.contains(it) }
-        return Query(keywords.ifBlank { parsed.quotes.joinToString(" ") }, parsed.quotes, trigger?.second ?: "search", googleNow, hobby, subject)
+        contextNote = contextBits(text).joinToString("; ")
+        val keywords = meaningful(text).distinct().joinToString(" ").trim()
+        val subject = keywords.split(" ").filter { it.length > 2 }.take(2).joinToString(" ").ifBlank { keywords }
+        val hobby = hobbies.any { wholeWord(normal(raw), it) || wholeWord(keywords, it) }
+        val onlyQuotes = keywords.isBlank() && parsed.quotes.isNotEmpty()
+        return Query(if (onlyQuotes) "" else keywords, parsed.quotes, trigger?.second ?: "search", googleNow, hobby, subject)
     }
+
+    var contextNote: String = ""
+        private set
 
     fun relatedFields(query: String): List<String> {
         val lower = query.lowercase()
-        val hits = associations.filter { (area, _) -> lower.contains(area) }.flatMap { it.second }
+        val hits = associations.filter { (area, _) -> wholeWord(lower, area) }.flatMap { it.second }
         return hits.distinct().take(3)
+    }
+
+    private fun wholeWord(text: String, phrase: String): Boolean {
+        return Regex("""(?:^|[^a-z0-9])${Regex.escape(phrase)}(?:[^a-z0-9]|$)""").containsMatchIn(text.lowercase())
     }
 
     private fun weakAllowed(lower: String, at: Int): Boolean {
@@ -225,7 +232,7 @@ object ScoutGate {
 
     private fun stripFraming(text: String, trigger: String?): String {
         var out = text
-        val leads = framing + listOf("i want to do research about", "i'd like to research", "do some research on", "find out about", "i want to know about")
+        val leads = framing + listOf("i want to do research about", "i'd like to research", "do some research on", "find out about", "i want to know about", "what is", "what are", "tell me", "can you")
         var changed = true
         while (changed) {
             changed = false
@@ -301,15 +308,18 @@ object ScoutGate {
 
     private fun skipOpeningQuote(text: String, from: Int): Int {
         var i = from
-        while (i < text.length && text[i].isWhitespace()) i++
+        fun skipNoise() {
+            while (i < text.length && (text[i].isWhitespace() || text[i] == ',' || text[i] == '.' || text[i] == ':' || text[i] == ';')) i++
+        }
+        skipNoise()
         val rest = text.substring(i)
         val lower = rest.lowercase()
-        if (lower.startsWith("quote ") || lower == "quote") {
+        if (lower.startsWith("quote ") || lower.startsWith("quote,") || lower == "quote") {
             i += 5
-            while (i < text.length && text[i].isWhitespace()) i++
+            skipNoise()
         }
         while (i < text.length && (text[i] == '"' || text[i] == '“' || text[i] == '”')) i++
-        while (i < text.length && text[i].isWhitespace()) i++
+        skipNoise()
         return i
     }
 
@@ -320,6 +330,8 @@ object ScoutGate {
             val at = lower.indexOf(closer, from)
             if (at >= 0 && (best == null || at < best.first)) best = at to closer.length
         }
+        val quoteAt = text.indexOfAny(charArrayOf('"', '“', '”'), from)
+        if (quoteAt >= 0 && (best == null || quoteAt < best.first)) best = quoteAt to 1
         return best
     }
 

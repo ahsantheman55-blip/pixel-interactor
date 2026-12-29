@@ -47,7 +47,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.saveOpenAlexKey).setOnClickListener {
             WatsonSession.store.setOpenAlexKey(findViewById<EditText>(R.id.openAlexKey).text?.toString().orEmpty())
             findViewById<EditText>(R.id.openAlexKey).setText("")
-            setStatus("OpenAlex key saved on this phone.")
+            val message = "OpenAlex key saved on this phone."
+            setStatus(message)
+            WatsonSession.speak(this, message)
         }
         WatsonSession.requestListenPermission = { runOnUiThread { requestMicThenListen() } }
         WatsonSession.launchVoiceSheet = { }
@@ -284,6 +286,10 @@ class MainActivity : AppCompatActivity() {
     private fun handleHeard(raw: String) {
         val sleep = uk.pixelinteractor.app.scout.ScoutListenMachine.sleepPhrase(raw)
         if (sleep) {
+            if (scoutListen?.machine()?.sleeping == true) {
+                setStatus("Ignored")
+                return
+            }
             scoutListen?.machine()?.sleep(System.currentTimeMillis())
             WatsonSession.speak(this, "Going to sleep. Say wake up Dr Watson when you want me.")
             return

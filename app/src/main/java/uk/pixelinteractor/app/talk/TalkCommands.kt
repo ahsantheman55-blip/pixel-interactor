@@ -59,6 +59,9 @@ object TalkCommands {
             "delete my last note" -> return Command(Kind.DELETE_NOTE)
         }
 
+        Regex("""^new search\s+(.+)$""").find(text)?.let {
+            return Command(Kind.NEW_SEARCH, it.groupValues[1])
+        }
         headingPick(text)?.let { return Command(Kind.JUMP_HEADING, number = it) }
         pickNumber(text)?.let { return Command(Kind.PICK, number = it) }
 
