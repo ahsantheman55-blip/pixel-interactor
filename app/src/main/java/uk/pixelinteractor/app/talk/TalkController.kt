@@ -88,13 +88,31 @@ class TalkController(
     private var loopNews = false
     private var loopBatch = false
     private var lastPlainTopic = ""
-    private var scoutPortalDomains: List<String> = emptyList()
-    private var portalRetried = false
     private var suppressScoutSpeak = false
     private val playlists = uk.pixelinteractor.app.research.PlaylistStore(java.io.File(context.filesDir, "watson_playlists.json"))
     private var playlistQueue: List<uk.pixelinteractor.app.research.PlaylistStore.Item> = emptyList()
     private var playlistAt = 0
     private var expectedUntil = 0L
+    private val loop = uk.pixelinteractor.app.scout.LoopDictation()
+    private val dayResearch = DayResearch(context.filesDir)
+    private var lastBuilt: uk.pixelinteractor.app.scout.SearchQuery.Built? = null
+    private var lastRestrictive = false
+    private var shortRetry = false
+    private var lengthyOn = false
+    private var lengthyTopic = ""
+    private var lengthySeenSites = mutableListOf<String>()
+    private var lengthyWords = mutableListOf<String>()
+    private val portfolio = java.io.File(context.filesDir, "watson_portfolio.txt")
+    private var readingPaused = false
+    private var sectionIndex = 0
+    private var keepReading = false
+    private var joining = false
+    private var joinBase = ""
+    private val joinedUrls = mutableSetOf<String>()
+    private var pageNextUrl = ""
+    private var currentTopic = ""
+    var onDictating: ((Boolean) -> Unit)? = null
+    var shareFile: ((java.io.File) -> Unit)? = null
 
     init {
         uk.pixelinteractor.app.scout.PortalGroups.attach(java.io.File(context.filesDir, "watson_trusted_sites.txt"))
@@ -138,6 +156,15 @@ class TalkController(
         pageText = snapshot.text
         headings = snapshot.headings
         links = snapshot.links
+        pageNextUrl = snapshot.nextUrl
+        if (joining) {
+            joining = false
+            pageText = (joinBase + "\n\n" + snapshot.text).trim()
+            joinBase = ""
+            speak("Joined the next page. The document is ready to read.")
+            return
+        }
+        maybeFetchGutenberg(snapshot.url)
         if (snapshot.url == lastSpokenUrl) return
         lastSpokenUrl = snapshot.url
         lastChunkStart = 0
@@ -153,13 +180,6 @@ class TalkController(
             return
         }
         val cleaned = uk.pixelinteractor.app.scout.LoopClean.clean(text)
-        if (spoken) {
-            val expected = System.currentTimeMillis() < expectedUntil
-            if (!uk.pixelinteractor.app.scout.LoopGate.accepts(cleaned, expected, mediaPlaying, listMode == "results")) {
-                statusOnly?.invoke("Ignored")
-                return
-            }
-        }
         cancelSerp()
         if (listMode == "results" && scoutHits.isNotEmpty() && cleaned.split(" ").size <= 4 && !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(cleaned)) {
             val hit = scoutHits.firstOrNull { it.title.contains(cleaned, true) }
@@ -171,6 +191,7 @@ class TalkController(
                 return
             }
         }
+        if (handleDragon(cleaned, spoken)) return
         handleLoop(text, spoken)?.let { return }
         val command = TalkCommands.parse(cleaned)
         if (uk.pixelinteractor.app.scout.ScoutRouter.isNavigationUtterance(cleaned) || isAppCommand(command.kind)) {
@@ -199,25 +220,128 @@ class TalkController(
         }
         val fallback = TalkCommands.scoutFallback(text, driver.pageOpen, listMode.isNotBlank())
         if (fallback != null) {
-            val expected = consumeExpected()
-            if (spoken && !spokenFallbackAllowed(text, expected)) {
-                statusOnly?.invoke("Ignored")
-                return
-            }
-            scout(fallback)
+            dispatchCommand(TalkCommands.parse(cleaned), text)
             return
         }
         if (command.kind != TalkCommands.Kind.PICK) lastClear = false
         if (command.kind == TalkCommands.Kind.RESEARCH) {
-            val expected = consumeExpected()
-            if (spoken && !uk.pixelinteractor.app.scout.ScoutGate.acceptsSpoken(text, expected)) {
-                statusOnly?.invoke("Ignored")
-                return
-            }
-            scout(command.argument.ifBlank { text })
+            speak("Say search, then your question, then end all.")
             return
         }
         dispatchCommand(command, cleaned)
+    }
+
+    private fun handleDragon(cleaned: String, spoken: Boolean): Boolean {
+        val heard = if (spoken) {
+            uk.pixelinteractor.app.scout.LoopEntry.spoken(
+                loop, cleaned, listMode == "results", mediaPlaying, System.currentTimeMillis() < expectedUntil
+            )
+        } else {
+            uk.pixelinteractor.app.scout.LoopEntry.typed(loop, cleaned, listMode == "results")
+        }
+        onDictating?.invoke(loop.dictating())
+        if (!heard.accepted) {
+            if (spoken) statusOnly?.invoke("Ignored")
+            return spoken
+        }
+        val turn = heard.turn
+        if (turn.speak.isNotBlank()) speak(turn.speak)
+        return when (turn.kind) {
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.IGNORE -> true
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.SPEAK,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.GREET,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.DISCARD -> true
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.NOTE -> {
+                remember(turn.text)
+                dayResearch.add("note", currentTopic, turn.text)
+                true
+            }
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.SEARCH,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.NEWS,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.ENTERTAINMENT,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.CURATOR -> {
+                runDragonSearch(turn)
+                true
+            }
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.REFINE,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.IMMEDIATE -> {
+                refineLast(turn.text)
+                true
+            }
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.COMMAND -> false
+        }
+    }
+
+    fun submitRequest() {
+        val turn = loop.submitTyped()
+        onDictating?.invoke(loop.dictating())
+        if (turn.speak.isNotBlank()) speak(turn.speak)
+        when (turn.kind) {
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.SEARCH,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.NEWS,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.ENTERTAINMENT,
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.CURATOR -> runDragonSearch(turn)
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.NOTE -> remember(turn.text)
+            uk.pixelinteractor.app.scout.LoopDictation.Kind.REFINE -> refineLast(turn.text)
+            else -> if (turn.kind == uk.pixelinteractor.app.scout.LoopDictation.Kind.IGNORE) speak("There is no request waiting.")
+        }
+    }
+
+    fun discardRequest() {
+        val turn = loop.discardTyped()
+        onDictating?.invoke(loop.dictating())
+        if (turn.speak.isNotBlank()) speak(turn.speak)
+    }
+
+    private fun runDragonSearch(turn: uk.pixelinteractor.app.scout.LoopDictation.Turn) {
+        lengthyOn = turn.lengthy || lengthyOn
+        if (turn.kind == uk.pixelinteractor.app.scout.LoopDictation.Kind.CURATOR) {
+            val topics = uk.pixelinteractor.app.scout.LoopGate.splitCurator(turn.text)
+            loopItems = topics.map { uk.pixelinteractor.app.scout.LoopGate.Item(it, "", emptyList(), false) }
+            loopIndex = 0
+            loopGroups = mutableListOf()
+            loopNews = false
+            loopBatch = loopItems.size > 1
+            speak("Searching ${loopItems.size} items: ${topics.joinToString(", ")}.")
+            startLoopItem()
+            return
+        }
+        val built = uk.pixelinteractor.app.scout.SearchQuery.build(
+            turn.text,
+            preference = turn.preference.ifBlank { loop.preference },
+            news = turn.news
+        )
+        lastBuilt = built
+        lastRestrictive = built.restrictive
+        shortRetry = turn.short && built.restrictive
+        currentTopic = built.topic.ifBlank { built.spoken }
+        lastPlainTopic = currentTopic
+        dayResearch.add("question", currentTopic, built.spoken)
+        speak("Searching for ${built.spoken.ifBlank { built.query }}.")
+        scoutPlain(built.query, googleOnly = true)
+    }
+
+    private fun refineLast(operator: String) {
+        val last = lastBuilt
+        if (last == null) {
+            speak("There is no last search to refine.")
+            return
+        }
+        val built = if (uk.pixelinteractor.app.scout.SearchQuery.isImmediateRefine(operator) &&
+            uk.pixelinteractor.app.scout.LoopPunct.normal(operator) == "make it exact"
+        ) {
+            uk.pixelinteractor.app.scout.SearchQuery.makeExact(last)
+        } else {
+            uk.pixelinteractor.app.scout.SearchQuery.build(
+                last.topic + " " + operator,
+                preference = loop.preference,
+                news = last.news,
+                lastQuery = last.topic
+            )
+        }
+        lastBuilt = built
+        speak("Searching for ${built.spoken.ifBlank { built.query }}.")
+        scoutPlain(built.query, googleOnly = true)
     }
 
     private fun handleLoop(text: String, spoken: Boolean): Boolean? {
@@ -232,16 +356,8 @@ class TalkController(
             else speak("There is no last search to rerun.")
             return true
         }
-        if (lower.startsWith("trust this site for ")) {
-            val subject = lower.removePrefix("trust this site for ").trim()
-            val host = hostOf(pageUrl)
-            if (host.isBlank()) speak("No page is open to trust.")
-            else {
-                uk.pixelinteractor.app.scout.PortalGroups.trust(host, subject)
-                speak("Trusted $host for $subject.")
-            }
-            return true
-        }
+        if (handleDocuments(lower, text)) return true
+        if (handleLengthy(lower, text)) return true
         if (lower == "back to research" || (mediaPlaying && lower.startsWith("search"))) {
             mediaPlaying = false
             driver.eval(PageScripts.media("pause")) { }
@@ -325,8 +441,10 @@ class TalkController(
     private fun startLoopItem() {
         val item = loopItems.getOrNull(loopIndex) ?: return
         lastPlainTopic = item.topic
-        scoutPortalDomains = if (item.restricted) item.domains else emptyList()
-        scoutPlain(item.topic, googleOnly = true, suppressSpeak = loopBatch)
+        currentTopic = item.topic
+        val built = uk.pixelinteractor.app.scout.SearchQuery.build(item.topic, preference = loop.preference, news = loopNews)
+        lastBuilt = built
+        scoutPlain(built.query, googleOnly = true, suppressSpeak = loopBatch)
     }
 
     private fun handlePlaylist(text: String): Boolean {
@@ -482,6 +600,8 @@ class TalkController(
     private fun dispatchCommand(command: TalkCommands.Command, text: String) {
         when (command.kind) {
             TalkCommands.Kind.STOP -> {
+                keepReading = false
+                readingPaused = true
                 stopSpeech()
                 speak("Stopped.")
             }
@@ -515,7 +635,7 @@ class TalkController(
                 driver.reload()
                 speak("Reloading.")
             }
-            TalkCommands.Kind.NEXT -> withPage { readChunk(1) }
+            TalkCommands.Kind.NEXT -> withPage { readSection(1) }
             TalkCommands.Kind.PREVIOUS -> withPage { readChunk(-1) }
             TalkCommands.Kind.AGAIN -> speak(lastChunk.ifBlank { "Nothing has been read yet." })
             TalkCommands.Kind.HEADINGS -> withPage { speakHeadings() }
@@ -587,12 +707,31 @@ class TalkController(
 
     private fun scoutPlain(topic: String, googleOnly: Boolean, engine: String? = null, suppressSpeak: Boolean = false) {
         suppressScoutSpeak = suppressSpeak
-        scoutPortalDomains = if (googleOnly) scoutPortalDomains else emptyList()
-        portalRetried = false
         scout(topic, engine)
     }
 
     private fun scout(raw: String, forcedEngine: String? = null) {
+        if (lastBuilt != null && raw == lastBuilt!!.query) {
+            val built = lastBuilt!!
+            lastScoutQuery = built.query
+            scoutPlainQuery = built.query
+            scoutBaseQuery = built.query
+            scoutWebQuery = built.query
+            scoutSubject = ""
+            scoutSites = emptyList()
+            scoutFilters = CurationEngine.Filters(built.query)
+            scoutChain = listOf("Google")
+            scoutChainIndex = 0
+            scoutSearchId += 1
+            scoutAnnounced = false
+            scoutRunning = true
+            ignoreSearchPages = true
+            driver.holdSearchPages(true)
+            suppressScoutSpeak = false
+            onBusy(true)
+            runScoutEngine(scoutSearchId)
+            return
+        }
         val route = uk.pixelinteractor.app.scout.ScoutRouter.parse(raw)
         val include = (heldInclude + route.include).distinct()
         val exclude = (heldExclude + route.exclude).distinct()
@@ -627,17 +766,13 @@ class TalkController(
         scoutSubject = built.subject
         scoutDates = dates
         scoutExclude = exclude
-        scoutSites = if (scoutPortalDomains.isNotEmpty()) emptyList() else route.sites.take(2)
+        scoutSites = emptyList()
         scoutSiteIndex = 0
         scoutSiteHits = mutableListOf()
         pendingSiteSerp = false
-        val suffixSubject = if (loopNews || loopBatch || scoutPortalDomains.isNotEmpty()) "" else scoutSubject
         scoutWebQuery = uk.pixelinteractor.app.scout.ScoutRouter.webEngineQuery(
-            query, exclude, dates, chosen ?: "Google", suffixSubject
+            query, exclude, dates, chosen ?: "Google", ""
         )
-        if (scoutPortalDomains.isNotEmpty()) {
-            scoutWebQuery = "$scoutWebQuery ${uk.pixelinteractor.app.scout.PortalGroups.siteFilter(scoutPortalDomains)}".trim()
-        }
         scoutFilters = usable
         scoutCompare = built.group == "compare"
         scoutChain = if (chosen != null && chosen != "Google") listOf(chosen) else listOf("Google")
@@ -658,14 +793,14 @@ class TalkController(
     private fun runScoutEngine(searchId: Int) {
         if (searchId != scoutSearchId) return
         if (scoutChainIndex >= scoutChain.size) {
-            if (scoutPortalDomains.isNotEmpty() && !portalRetried) {
-                portalRetried = true
-                scoutPortalDomains = emptyList()
-                scoutChainIndex = 0
-                scoutChain = listOf("Google")
+            if (shortRetry && lastRestrictive && lastBuilt != null) {
+                shortRetry = false
+                lastRestrictive = false
+                val retry = uk.pixelinteractor.app.scout.SearchQuery.withoutRestrictive(lastBuilt!!)
+                lastBuilt = retry
                 scoutRunning = true
-                speak("The portal search found nothing. Trying Google.")
-                runScoutEngine(searchId)
+                speak("No results with that restriction. Trying again without it.")
+                scoutPlain(retry.query, googleOnly = true)
                 return
             }
             scoutRunning = false
@@ -710,7 +845,7 @@ class TalkController(
             return
         }
         scoutWebQuery = uk.pixelinteractor.app.scout.ScoutRouter.webEngineQuery(
-            scoutBaseQuery, scoutExclude, scoutDates, engine, scoutSubject
+            scoutBaseQuery, scoutExclude, scoutDates, engine, ""
         )
         pendingSerpQuery = scoutWebQuery
         pendingScoutSerp = true
@@ -778,6 +913,14 @@ class TalkController(
         scoutHits = ranked
         scoutOffset = 0
         scoutAnnounced = true
+        if (lengthyOn) {
+            lengthyTopic = currentTopic.ifBlank { lastPlainTopic }
+            ranked.map { hostOf(it.url) }.filter { it.isNotBlank() }.forEach { host ->
+                if (host !in lengthySeenSites) lengthySeenSites += host
+            }
+            lengthyWords = ranked.flatMap { uk.pixelinteractor.app.scout.SearchQuery.meaningful(it.title + " " + it.snippet) }
+                .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(6).toMutableList()
+        }
         showScoutPage()
     }
 
@@ -1240,24 +1383,211 @@ class TalkController(
     }
 
     private fun readChunk(direction: Int) {
+        readSection(direction)
+    }
+
+    private fun sections(): List<String> {
+        if (pageText.isBlank()) return emptyList()
+        if (headings.isEmpty()) return pageText.chunked(900).map { it.trim() }.filter { it.isNotBlank() }
+        val parts = mutableListOf<String>()
+        var rest = pageText
+        headings.forEach { heading ->
+            val at = rest.indexOf(heading)
+            if (at > 0) {
+                parts += rest.substring(0, at).trim()
+                rest = rest.substring(at)
+            }
+        }
+        if (rest.isNotBlank()) parts += rest.trim()
+        return parts.filter { it.isNotBlank() }.ifEmpty { listOf(pageText) }
+    }
+
+    private fun readSection(direction: Int) {
         if (pageText.isBlank()) {
             speak("No page is open to read.")
             return
         }
-        val start = if (direction < 0) {
-            (lastChunkStart - 700).coerceAtLeast(0)
-        } else {
-            lastChunkEnd
-        }
-        if (direction > 0 && start >= pageText.length) {
+        val parts = sections()
+        if (direction < 0) sectionIndex = (sectionIndex - 1).coerceAtLeast(0)
+        if (sectionIndex >= parts.size) {
             speak("That is the end of the page.")
+            keepReading = false
             return
         }
-        val end = (start + 700).coerceAtMost(pageText.length)
-        lastChunkStart = start
-        lastChunkEnd = end
-        lastChunk = pageText.substring(start, end).trim()
-        speak(lastChunk.ifBlank { "That is the end of the page." })
+        lastChunk = parts[sectionIndex]
+        lastChunkStart = sectionIndex
+        lastChunkEnd = sectionIndex + 1
+        speak(lastChunk)
+        sectionIndex += 1
+        readingPaused = false
+    }
+
+    private fun handleDocuments(lower: String, text: String): Boolean {
+        when (lower) {
+            "pause reading" -> {
+                keepReading = false
+                readingPaused = true
+                stopSpeech()
+                speak("Paused reading.")
+                return true
+            }
+            "carry on" -> {
+                if (!readingPaused && lastChunk.isBlank()) {
+                    speak("Nothing is paused.")
+                    return true
+                }
+                readingPaused = false
+                speak(lastChunk.ifBlank { "Carrying on." })
+                return true
+            }
+            "keep reading", "read" -> {
+                keepReading = lower == "keep reading"
+                withPage { readSection(1) }
+                return true
+            }
+            "join next pages" -> {
+                joinNextPages()
+                return true
+            }
+            "gather today's research", "gather todays research" -> {
+                val file = dayResearch.gather(notes)
+                speak(dayResearch.spokenSummary(file))
+                return true
+            }
+            "share today's research", "share todays research" -> {
+                val file = dayResearch.gather(notes)
+                shareFile?.invoke(file) ?: speak("Sharing is not available.")
+                speak(dayResearch.spokenSummary(file))
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun handleLengthy(lower: String, text: String): Boolean {
+        if (lower.startsWith("keep ")) {
+            val number = lower.removePrefix("keep ").trim().toIntOrNull()
+                ?: return false
+            val hit = scoutHits.getOrNull(number - 1)
+            if (hit == null) speak("There is no result $number.")
+            else {
+                portfolio.appendText("${hit.title}\n${hit.url}\n${hit.snippet}\n\n")
+                speak("Kept ${hit.title}.")
+            }
+            return true
+        }
+        when (lower) {
+            "read my portfolio" -> {
+                speak(if (portfolio.exists() && portfolio.readText().isNotBlank()) portfolio.readText() else "Your portfolio is empty.")
+                return true
+            }
+            "next round" -> {
+                if (lengthyTopic.isBlank() && lastPlainTopic.isBlank()) {
+                    speak("There is no lengthy search to continue.")
+                    return true
+                }
+                val topic = lengthyTopic.ifBlank { lastPlainTopic }
+                val exclude = lengthySeenSites.take(3)
+                val extra = lengthyWords.firstOrNull().orEmpty()
+                val built = uk.pixelinteractor.app.scout.SearchQuery.build(
+                    topic, preference = loop.preference, extraExcludeSites = exclude, extraWord = extra
+                )
+                lastBuilt = built
+                speak("Searching for ${built.spoken}.")
+                scoutPlain(built.query, googleOnly = true)
+                return true
+            }
+            "read related words" -> {
+                speak(if (lengthyWords.isEmpty()) "I have no related words yet." else lengthyWords.joinToString(", "))
+                return true
+            }
+            "on this site" -> {
+                val host = hostOf(pageUrl)
+                if (host.isBlank()) speak("No page is open.")
+                else {
+                    val topic = lengthyTopic.ifBlank { lastPlainTopic }.ifBlank { currentTopic }
+                    val built = uk.pixelinteractor.app.scout.SearchQuery.build("$topic on $host")
+                    lastBuilt = built
+                    speak("Searching for ${built.spoken}.")
+                    scoutPlain(built.query, googleOnly = true)
+                }
+                return true
+            }
+            "i'm moving on", "im moving on", "leave lengthy mode", "finish lengthy" -> {
+                lengthyOn = false
+                speak("Leaving lengthy mode.")
+                return true
+            }
+        }
+        if (lower.startsWith("use ") && lengthyOn) {
+            val word = text.removePrefix("use ").removePrefix("Use ").trim()
+            if (word.isNotBlank() && lengthyWords.any { it.equals(word, true) }) {
+                val built = uk.pixelinteractor.app.scout.SearchQuery.build(
+                    lengthyTopic.ifBlank { lastPlainTopic }, extraWord = word
+                )
+                lastBuilt = built
+                scoutPlain(built.query, googleOnly = true)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun joinNextPages() {
+        if (pageUrl.isBlank()) {
+            speak("No page is open.")
+            return
+        }
+        val next = pageNextUrl.ifBlank {
+            links.firstOrNull { it.title.equals("next", true) || it.title.contains("next page", true) }?.url.orEmpty()
+        }
+        if (next.isBlank() || !joinedUrls.add(next) || next == pageUrl) {
+            speak("There is no further page to join.")
+            return
+        }
+        joining = true
+        joinBase = pageText
+        speak("Joining the next page.")
+        background {
+            val fetched = try {
+                uk.pixelinteractor.app.net.PageFetch.get(next).text
+            } catch (_: Exception) {
+                ""
+            }
+            main.post {
+                if (fetched.isNotBlank()) {
+                    pageText = (pageText + "\n\n" + fetched.replace(Regex("<[^>]+>"), " ")).replace(Regex("\\s+"), " ").trim()
+                    joining = false
+                    speak("Joined the next page. The document is ready to read.")
+                } else {
+                    driver.open(next)
+                }
+            }
+        }
+    }
+
+    private fun maybeFetchGutenberg(url: String) {
+        val match = Regex("""gutenberg\.org/(?:ebooks|files)/(\d+)""").find(url) ?: return
+        val id = match.groupValues[1]
+        background {
+            val plain = listOf(
+                "https://www.gutenberg.org/cache/epub/$id/pg$id.txt",
+                "https://www.gutenberg.org/files/$id/$id-0.txt"
+            ).firstNotNullOfOrNull { candidate ->
+                val result = try {
+                    uk.pixelinteractor.app.net.PageFetch.get(candidate)
+                } catch (_: Exception) {
+                    null
+                }
+                result?.takeIf { it.ok && it.text.length > 200 }?.text
+            }
+            if (!plain.isNullOrBlank()) {
+                main.post {
+                    pageText = plain
+                    speak("Loaded the plain text edition.")
+                }
+            }
+        }
     }
 
     private fun speakHeadings() {
@@ -1455,7 +1785,9 @@ class TalkController(
             speak("Nothing has been read to save.")
             return
         }
-        speak("Saved. You now have ${notes.add(pageTitle.ifBlank { "Saved passage" }, pageUrl, body)} notes.")
+        val title = currentTopic.ifBlank { pageTitle.ifBlank { "Saved passage" } }
+        speak("Saved. You now have ${notes.add(title, pageUrl, body)} notes.")
+        dayResearch.add("section", title, body, pageUrl)
     }
 
     private fun savePage() {
@@ -1463,7 +1795,9 @@ class TalkController(
             speak("No page is open to save.")
             return
         }
-        speak("Saved this page. You now have ${notes.add(pageTitle.ifBlank { "Saved page" }, pageUrl, pageText)} notes.")
+        val title = currentTopic.ifBlank { pageTitle.ifBlank { "Saved page" } }
+        speak("Saved this page. You now have ${notes.add(title, pageUrl, pageText)} notes.")
+        dayResearch.add("page", title, pageText, pageUrl)
     }
 
     private fun remember(text: String) {
@@ -1497,7 +1831,7 @@ class TalkController(
     }
 
     private fun helpText(): String {
-        return "Google is the default search engine. Say search, curator, news, or entertainment to start. You can name an engine, add must include or a date, or give context. Say find a topic on YouTube to hear five videos, then a number to play one. Playlist commands include create playlist, add this to a playlist, list my playlists, play my playlist, what's in my playlist, and remove this from my playlist. You can also say more results, links, headings, volume up, save this, or read my notes."
+        return "Say search, curator, news, or entertainment, then your question, then end all. Full stop finishes one part. Ordinary commands need neither. Say scratch that to throw a question away. You can say PDF only, make it exact, keep reading, pause reading, carry on, save this page, remember that, join next pages, gather today's research, or find a topic on YouTube."
     }
 
     private fun hostOf(url: String): String {

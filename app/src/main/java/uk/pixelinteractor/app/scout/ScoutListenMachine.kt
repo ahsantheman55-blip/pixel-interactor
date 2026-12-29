@@ -9,7 +9,8 @@ class ScoutListenMachine(
     val talkBackQuietMs: Long = 600,
     val watchdogMs: Long = 40000,
     val healthMs: Long = 20000,
-    val maxUtteranceMs: Long = 45000
+    val maxUtteranceMs: Long = 45000,
+    val dictationRemindMs: Long = 45000
 ) {
     enum class Phase { OFF, LISTENING, QUOTE_WAIT, SLEEP, BACKOFF }
 
@@ -62,6 +63,18 @@ class ScoutListenMachine(
     private var startupSampleUsed = false
     private var mumbleSpoken = false
     private var openQuoteAt = 0L
+    var dictating: Boolean = false
+        private set
+    private var dictationQuietAt = 0L
+    private var dictationReminded = false
+
+    fun setDictating(active: Boolean) {
+        dictating = active
+        if (!active) {
+            dictationQuietAt = 0
+            dictationReminded = false
+        }
+    }
 
     fun onForeground(now: Long): List<Effect> {
         if (startedAt == 0L) startedAt = now
@@ -144,6 +157,7 @@ class ScoutListenMachine(
         partial = LoopClean.clean(text)
         heard = joined()
         noteSpeech(now)
+        if (dictating) dictationReminded = false
         if (ScoutGate.hasQuoteMarker(heard) && !ScoutGate.hasClosedQuote(heard)) openQuoteAt = now
         if (ScoutGate.hasClosedQuote(heard)) {
             quoteClosed = true
@@ -193,7 +207,12 @@ class ScoutListenMachine(
         heard = joined()
         hardErrors = 0
         failureStartedAt = 0
-        if (LoopGate.isShortCommand(heard)) return deliver(now)
+        if (dictating) {
+            if (LoopPunct.hasEndAll(heard) || LoopPunct.isCancel(heard) || LoopPunct.hasFullStop(heard) || LoopGate.isShortCommand(heard)) return deliver(now)
+            dictationQuietAt = now
+            return listOf(Effect.Later(700), Effect.Start)
+        }
+        if (LoopGate.isShortCommand(heard) || LoopGate.isCommandPhrase(heard)) return deliver(now)
         holdUntil = lastSpeechAt + silenceMs
         return listOf(Effect.Later(700), Effect.Start)
     }
@@ -206,6 +225,11 @@ class ScoutListenMachine(
             return reconnect(now, 700)
         }
         heard = joined()
+        if (dictating) {
+            if (LoopPunct.hasEndAll(heard) || LoopPunct.isCancel(heard) || LoopPunct.hasFullStop(heard)) return deliver(now)
+            dictationQuietAt = now
+            return listOf(Effect.Later(700), Effect.Start)
+        }
         holdUntil = lastSpeechAt + silenceMs
         return listOf(Effect.Later(700), Effect.Start)
     }
@@ -240,7 +264,7 @@ class ScoutListenMachine(
         if (pending && now - pendingSince >= watchdogMs) {
             pending = false
         }
-        if (quoteClosed && joined().isNotBlank()) {
+        if (!dictating && quoteClosed && joined().isNotBlank()) {
             if (!quoteBeeped && now - lastSpeechAt >= quoteBeepMs) {
                 quoteBeeped = true
                 quoteBeepAt = now
@@ -250,21 +274,25 @@ class ScoutListenMachine(
                 return deliver(now)
             }
         }
-        if (openQuoteAt > 0 && !ScoutGate.hasClosedQuote(joined()) && now - openQuoteAt >= 8000 && now - lastSpeechAt >= silenceMs) {
+        if (!dictating && openQuoteAt > 0 && !ScoutGate.hasClosedQuote(joined()) && now - openQuoteAt >= 8000 && now - lastSpeechAt >= silenceMs) {
             openQuoteAt = 0
             return deliver(now)
         }
-        if (utteranceStartedAt > 0 && now - utteranceStartedAt >= maxUtteranceMs && joined().isNotBlank()) {
+        if (!dictating && utteranceStartedAt > 0 && now - utteranceStartedAt >= maxUtteranceMs && joined().isNotBlank()) {
             return deliver(now)
         }
-        if (holdUntil > 0 && now >= holdUntil && joined().isNotBlank()) {
+        if (dictating && !speaking && !pending && dictationQuietAt > 0 && now - dictationQuietAt >= dictationRemindMs && !dictationReminded) {
+            dictationReminded = true
+            return listOf(Effect.Speak("Say end all to search, or scratch that to cancel."))
+        }
+        if (!dictating && holdUntil > 0 && now >= holdUntil && joined().isNotBlank()) {
             holdUntil = 0
             return finishOrHold(now)
         }
-        if (!quoteClosed && (phase == Phase.LISTENING || phase == Phase.SLEEP) && speechStarted && now - lastSpeechAt >= silenceMs) {
+        if (!dictating && !quoteClosed && (phase == Phase.LISTENING || phase == Phase.SLEEP) && speechStarted && now - lastSpeechAt >= silenceMs) {
             return finishOrHold(now)
         }
-        if ((phase == Phase.LISTENING || phase == Phase.SLEEP || phase == Phase.QUOTE_WAIT) && !speaking && !pending && lastCallbackAt > 0 && now - lastCallbackAt >= healthMs) {
+        if (phase == Phase.LISTENING && !speaking && !pending && lastCallbackAt > 0 && now - lastCallbackAt >= healthMs) {
             generation += 1
             lastCallbackAt = now
             return listOf(Effect.Recreate, Effect.Start)
@@ -332,6 +360,7 @@ class ScoutListenMachine(
         quoteBeepAt = 0
         quoteWaitAt = 0
         openQuoteAt = 0
+        dictationQuietAt = 0
     }
 
     private fun clearHeard() {
@@ -372,6 +401,10 @@ class ScoutListenMachine(
                 phase = Phase.QUOTE_WAIT
                 quoteWaitAt = now
             }
+            return emptyList()
+        }
+        if (dictating) {
+            if (LoopPunct.hasEndAll(heard) || LoopPunct.isCancel(heard) || LoopPunct.hasFullStop(heard)) return deliver(now)
             return emptyList()
         }
         if (speechStarted && LoopClean.isMumble(heard) && !sleeping) {

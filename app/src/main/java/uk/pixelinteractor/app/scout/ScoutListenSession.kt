@@ -83,6 +83,7 @@ class ScoutListenSession(
     fun speaking(active: Boolean) = dispatch(machine.onSpeaking(active, now()))
     fun pending(active: Boolean) = dispatch(machine.onPending(active, now()))
     fun machine(): ScoutListenMachine = machine
+    fun setDictating(active: Boolean) = machine.setDictating(active)
 
     private fun dispatch(effects: List<ScoutListenMachine.Effect>) {
         for (effect in effects) {
@@ -115,7 +116,7 @@ class ScoutListenSession(
 
     private fun deliver(text: String) {
         val cleaned = LoopClean.clean(text)
-        val command = commandOrTrigger(cleaned) || LoopGate.accepts(cleaned, false, false) || cleaned.lowercase().contains("search google")
+        val command = machine.dictating || commandOrTrigger(cleaned) || LoopGate.accepts(cleaned, false, false) || cleaned.lowercase().contains("search google")
         val accepted = machine.acceptHeard(cleaned, speechBeganDuringTalkBack, command)
         machine.markTurnDone()
         speechBeganDuringTalkBack = false
@@ -195,8 +196,12 @@ class ScoutListenSession(
                     RecognizerIntent.EXTRA_BIASING_STRINGS,
                     arrayListOf(
                         "quote", "unquote", "first quote", "second quote", "third quote",
+                        "full stop", "end all", "scratch that", "cancel request",
+                        "must include", "exclude", "pdf only", "make it exact",
                         "Mojeek", "OpenAlex", "open alex", "Brave", "Bing", "DuckDuckGo", "Watson",
-                        "search", "curator", "news", "entertainment"
+                        "search", "curator", "news", "entertainment", "short", "lengthy",
+                        "pause reading", "carry on", "keep reading", "save this page",
+                        "join next pages", "gather today's research", "share today's research"
                     )
                 )
             }

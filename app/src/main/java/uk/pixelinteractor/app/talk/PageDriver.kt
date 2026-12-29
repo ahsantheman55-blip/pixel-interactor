@@ -24,7 +24,8 @@ class PageDriver(
         val text: String,
         val headings: List<String>,
         val links: List<Link>,
-        val controls: List<String>
+        val controls: List<String>,
+        val nextUrl: String = ""
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -192,7 +193,8 @@ class PageDriver(
                 obj.optString("text"),
                 headings.filter { it.isNotBlank() },
                 links,
-                controls
+                controls,
+                obj.optString("next")
             )
         } catch (_: Exception) {
             null

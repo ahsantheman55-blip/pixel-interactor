@@ -11,9 +11,15 @@ object LoopGate {
 
     private val shortCommands = setOf(
         "play", "pause", "resume", "volume up", "volume down", "next", "back", "go back", "previous",
-        "stop", "sleep", "go to sleep", "wake up", "wake up dr watson", "more results", "help",
+        "stop", "sleep", "go to sleep", "wake up", "wake up watson", "wake up dr watson", "more results", "help",
         "next track", "play playlist", "add to playlist", "back to research", "links", "headings",
-        "louder", "quieter", "try again", "use google", "use mojeek"
+        "louder", "quieter", "try again", "use google", "use mojeek", "read", "keep reading", "again",
+        "pause reading", "carry on", "save this", "save this page", "read my notes", "delete my last note",
+        "join next pages", "gather today's research", "gather todays research", "share today's research",
+        "share todays research", "list my playlists", "keep", "next round", "on this site",
+        "read related words", "read my portfolio", "i'm moving on", "im moving on", "leave lengthy mode",
+        "finish lengthy", "pdf only", "make it exact", "scratch that", "cancel request", "hello watson",
+        "submit request", "discard request"
     )
 
     private val numberWords = setOf(
@@ -21,27 +27,52 @@ object LoopGate {
         "first", "second", "third", "fourth", "fifth"
     )
 
-    private val separators = listOf(" and also ", " as well as ", " then ", ";")
-
     fun isShortCommand(raw: String): Boolean {
-        val text = normal(raw)
+        val text = LoopPunct.normal(raw)
         if (text.matches(Regex("""\d+"""))) return true
         if (text in numberWords) return true
-        if (text.matches(Regex("""(?:number|result|option)\s+(?:\d+|${numberWords.joinToString("|")})"""))) return true
+        if (text.matches(Regex("""(?:number|result|option|open)\s+(?:\d+|${numberWords.joinToString("|")})"""))) return true
         if (text in shortCommands) return true
         if (text.startsWith("go to ") || text.startsWith("open ") || text.startsWith("use ")) return true
         if (text.startsWith("play ") && text.contains("youtube")) return true
         if (text.startsWith("volume ")) return true
+        if (text.startsWith("keep ")) return true
+        if (text.startsWith("use ")) return true
+        if (text.startsWith("click ")) return true
+        if (text.startsWith("go to heading ")) return true
+        return false
+    }
+
+    fun isCommandPhrase(raw: String): Boolean {
+        val text = LoopPunct.normal(raw)
+        if (isShortCommand(text)) return true
+        if (playlistCommand(text)) return true
+        if (text.startsWith("find ") && text.contains("youtube")) return true
+        if (text.startsWith("play ") && text.contains("youtube")) return true
+        if (text.startsWith("create a new playlist called ") || text.startsWith("create playlist ")) return true
+        if (text.startsWith("add this to ") || text.startsWith("put this in ") || text.startsWith("add ")) return true
+        if (text.startsWith("what's in my ") || text.startsWith("whats in my ")) return true
+        if (text.startsWith("remove this from ")) return true
+        if (text.startsWith("remember that")) return true
+        if (text.startsWith("go to heading ")) return true
+        if (LoopPunct.isHelloFullStop(raw) || LoopPunct.isResearchAsk(raw)) return true
+        if (SearchQuery.isStandaloneOperator(raw) || SearchQuery.isImmediateRefine(raw)) return true
         return false
     }
 
     fun opener(raw: String): String? {
-        val text = stripLead(normal(raw))
+        val text = stripLead(LoopPunct.normal(raw).replace(Regex("""\bfull stop\b"""), " ").replace(Regex("""\bend all\b"""), " ").replace(Regex("\\s+"), " ").trim())
+        val body = when {
+            text.startsWith("short ") -> text.removePrefix("short ").trim()
+            text.startsWith("lengthy ") -> text.removePrefix("lengthy ").trim()
+            text == "short" || text == "lengthy" -> "search"
+            else -> text
+        }
         return when {
-            text == "search" || text.startsWith("search ") -> "search"
-            text == "curator" || text.startsWith("curator ") || text == "curate" || text.startsWith("curate ") || text.startsWith("curate a ") -> "curator"
-            text == "news" || text.startsWith("news ") -> "news"
-            text == "entertainment" || text.startsWith("entertainment ") || text == "entertain" || text.startsWith("entertain ") -> "entertainment"
+            body == "search" || body.startsWith("search ") -> "search"
+            body == "curator" || body.startsWith("curator ") || body == "curate" || body.startsWith("curate ") || body.startsWith("curate a ") -> "curator"
+            body == "news" || body.startsWith("news ") -> "news"
+            body == "entertainment" || body.startsWith("entertainment ") || body == "entertain" || body.startsWith("entertain ") -> "entertainment"
             else -> null
         }
     }
@@ -49,24 +80,25 @@ object LoopGate {
     fun accepts(raw: String, expected: Boolean, mediaPlaying: Boolean, resultsOpen: Boolean = false): Boolean {
         val text = raw.trim()
         if (text.isBlank()) return false
-        if (isShortCommand(text)) return true
+        if (isShortCommand(text) || isCommandPhrase(text)) return true
         if (mediaPlaying) return opener(text) != null || playlistCommand(text) || text.lowercase().startsWith("find ")
         if (resultsOpen && text.split(Regex("\\s+")).size <= 4) return true
         if (expected) return true
         if (opener(text) != null) return true
+        if (LoopPunct.normal(text).startsWith("short ") || LoopPunct.normal(text).startsWith("lengthy ")) return true
         if (ScoutGate.hasQuoteMarker(text) || exactPhrase(text) != null) return true
         if (text.lowercase().startsWith("use ") || text.lowercase().startsWith("play ")) return true
-        if (text.lowercase().startsWith("trust this site")) return true
         if (text.lowercase() == "try again") return true
         if (playlistCommand(text)) return true
         if (text.lowercase().startsWith("find ") && text.lowercase().contains("youtube")) return true
         if (ScoutRouter.isFamilyCommand(text) || ScoutEngines.named(text) != null) return true
         if (ScoutGate.matchedTrigger(text) != null) return true
+        if (LoopPunct.hasEndAll(text) || LoopPunct.hasFullStop(text) || LoopPunct.isCancel(text)) return true
         return false
     }
 
     fun playlistCommand(raw: String): Boolean {
-        val lower = raw.lowercase().trim()
+        val lower = LoopPunct.normal(raw)
         return lower.startsWith("create a new playlist called ") ||
             lower.startsWith("create playlist ") ||
             lower.startsWith("add this to ") ||
@@ -80,20 +112,20 @@ object LoopGate {
             lower.startsWith("remove this from ") ||
             lower.startsWith("what's in my ") ||
             lower.startsWith("whats in my ") ||
-            Regex("""^add\s+\d+\s+to\s+""").containsMatchIn(lower)
+            Regex("""^add\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+to\s+""").containsMatchIn(lower)
     }
 
     fun parse(raw: String, expected: Boolean = false): Request? {
-        val cleaned = LoopClean.clean(raw)
+        val cleaned = LoopClean.clean(LoopPunct.stripTerminators(raw))
         if (isShortCommand(cleaned)) return null
         val open = opener(cleaned) ?: if (expected) "search" else return null
         var body = stripOpenerKeep(cleaned, open)
         exactPhrase(cleaned)?.let { body = "\"$it\"" }
         if (open == "news" && body.isBlank()) body = "top news"
-        val topics = if (open == "curator") splitCurator(body) else listOf(body.ifBlank { cleaned })
+        val topics = if (open == "curator") splitCurator(raw) else listOf(body.ifBlank { cleaned })
         val items = topics.filter { it.isNotBlank() }.take(5).map { topic ->
-            val portal = PortalGroups.choose(topic, news = open == "news", entertainment = open == "entertainment")
-            Item(topic, portal.name, portal.domains, portal.restricted)
+            val portal = PortalGroups.subjectOf(topic, news = open == "news", entertainment = open == "entertainment")
+            Item(topic, portal, emptyList(), false)
         }
         return Request(open, items, open == "news", open == "entertainment")
     }
@@ -111,6 +143,15 @@ object LoopGate {
     fun exactPhrase(raw: String): String? {
         val match = Regex("""(?i)\bexact phrase\s+(.+?)\s+end phrase\b""").find(raw) ?: return null
         return match.groupValues[1].trim().ifBlank { null }
+    }
+
+    fun splitCurator(raw: String): List<String> {
+        var body = LoopPunct.spoken(raw)
+        body = body.replace(Regex("""(?i)^(short|lengthy)\s+"""), "")
+        body = body.replace(Regex("""(?i)^(curator|curate a|curate)\s*"""), "")
+        body = LoopPunct.stripTerminators(body.replace(Regex("""(?i)\bfull stop\b"""), " | "))
+        val parts = body.split(Regex("""(?i)\s+then\s+|\s*\|\s*|;""")).map { it.trim() }.filter { it.isNotBlank() }
+        return parts.ifEmpty { listOf(body) }.take(5)
     }
 
     private fun stripLead(text: String): String {
@@ -131,6 +172,7 @@ object LoopGate {
 
     private fun stripOpenerKeep(raw: String, opener: String): String {
         var text = raw.trim()
+        text = text.replace(Regex("""(?i)^(short|lengthy)\s+"""), "")
         val leads = listOf("watson,", "watson", "please")
         for (lead in leads) {
             if (text.lowercase().startsWith("$lead ")) text = text.substring(lead.length).trim()
@@ -146,33 +188,4 @@ object LoopGate {
         }
         return text
     }
-
-    private fun stripOpener(raw: String, opener: String): String {
-        val text = stripLead(normal(raw))
-        val aliases = when (opener) {
-            "curator" -> listOf("curator", "curate a", "curate")
-            "entertainment" -> listOf("entertainment", "entertain")
-            else -> listOf(opener)
-        }
-        for (alias in aliases.sortedByDescending { it.length }) {
-            if (text == alias) return ""
-            if (text.startsWith("$alias ")) return text.removePrefix(alias).trim()
-        }
-        return raw.trim()
-    }
-
-    private fun splitCurator(body: String): List<String> {
-        if (body.isBlank()) return emptyList()
-        var parts = listOf(body)
-        for (sep in separators) {
-            parts = parts.flatMap { chunk ->
-                if (sep == ";") chunk.split(";").map { it.trim() }.filter { it.isNotBlank() }
-                else chunk.split(sep, ignoreCase = true).map { it.trim() }.filter { it.isNotBlank() }
-            }
-        }
-        return parts.ifEmpty { listOf(body) }
-    }
-
-    private fun normal(raw: String): String =
-        raw.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
 }

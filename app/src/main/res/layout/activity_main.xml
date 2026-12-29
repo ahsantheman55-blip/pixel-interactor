@@ -64,6 +64,26 @@
         android:text="Run"
         android:textSize="18sp" />
 
+    <Button
+        android:id="@+id/submitRequest"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Submit request"
+        android:minHeight="56dp"
+        android:text="Submit request"
+        android:textSize="18sp" />
+
+    <Button
+        android:id="@+id/discardRequest"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Discard request"
+        android:minHeight="56dp"
+        android:text="Discard request"
+        android:textSize="18sp" />
+
     <WebView
         android:id="@+id/pageWeb"
         android:layout_width="match_parent"

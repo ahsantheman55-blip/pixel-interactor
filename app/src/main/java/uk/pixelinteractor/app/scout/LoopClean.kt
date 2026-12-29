@@ -28,6 +28,9 @@ object LoopClean {
         return ranked.firstOrNull { candidate ->
             LoopGate.isShortCommand(candidate) ||
                 LoopGate.opener(candidate) != null ||
+                LoopGate.isCommandPhrase(candidate) ||
+                LoopPunct.hasEndAll(candidate) ||
+                LoopPunct.hasFullStop(candidate) ||
                 ScoutGate.hasQuoteMarker(candidate) ||
                 ScoutGate.matchedTrigger(candidate) != null
         } ?: ranked.firstOrNull().orEmpty()

@@ -48,6 +48,8 @@ class MainActivity : AppCompatActivity() {
             talk?.hear(typed, spoken = false)
         }
         findViewById<Button>(R.id.runCommand).setOnClickListener { runTyped() }
+        findViewById<Button>(R.id.submitRequest).setOnClickListener { talk?.submitRequest() }
+        findViewById<Button>(R.id.discardRequest).setOnClickListener { talk?.discardRequest() }
         typedBox.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO) {
                 runTyped()
@@ -259,7 +261,7 @@ class MainActivity : AppCompatActivity() {
             rules = uk.pixelinteractor.app.research.RuleBook(java.io.File(filesDir, "watson_rules.json")),
             speak = { text ->
                 setStatus(text)
-                WatsonSession.speak(this, text)
+                WatsonSession.speak(this, text, interrupt = false)
             },
             stopSpeech = { WatsonSession.tts.stop() },
             background = { block -> Thread(block).start() },
@@ -267,6 +269,17 @@ class MainActivity : AppCompatActivity() {
             onBusy = { busy -> runOnUiThread { scoutListen?.pending(busy) } }
         )
         controller.statusOnly = { text -> runOnUiThread { setStatus(text) } }
+        controller.onDictating = { active -> runOnUiThread { scoutListen?.setDictating(active) } }
+        controller.shareFile = { file ->
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, file.readText())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "Share today's research"))
+        }
         talk = controller
     }
 
@@ -274,7 +287,7 @@ class MainActivity : AppCompatActivity() {
         scoutListen = uk.pixelinteractor.app.scout.ScoutListenSession(
             context = this,
             onSend = { heard -> runOnUiThread { handleHeard(heard) } },
-            onSpeak = { text -> runOnUiThread { WatsonSession.speak(this, text) } },
+            onSpeak = { text -> runOnUiThread { WatsonSession.speak(this, text, interrupt = false) } },
             onStatus = { text -> runOnUiThread { setStatus(text) } },
             onHaptic = { if (WatsonSession.ready) WatsonSession.haptics.listenStart() },
             lastSpoken = { if (WatsonSession.ready) WatsonSession.tts.lastSpoken else "" },

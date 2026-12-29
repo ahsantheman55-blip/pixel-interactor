@@ -277,7 +277,16 @@ $MATCHER
     var value=(el.type==='checkbox'||el.type=='radio'||el.getAttribute('role')==='checkbox'||el.getAttribute('role')==='switch') ? ((el.checked||el.getAttribute('aria-checked')==='true')?'ticked':'unticked') : (el.value||el.textContent||'');
     return {n:i+1, label:primaryLabel(el).slice(0,80), type:type, value:String(value).slice(0,80)};
   });
-  return JSON.stringify({title:document.title||'', url:location.href||'', text:chosen.text.slice(0,20000), headings:headings, links:packed.slice(0,60), controls:controls.slice(0,40)});
+  var nextEl=document.querySelector('link[rel=next], a[rel=next]');
+  var nextHref=nextEl ? (nextEl.href||nextEl.getAttribute('href')||'') : '';
+  if(!nextHref){
+    var nextLink=[].slice.call(document.querySelectorAll('a[href]')).filter(vis).find(function(a){
+      var label=((a.innerText||a.getAttribute('aria-label')||'')+'').toLowerCase().trim();
+      return label==='next' || label==='next page' || label==='next chapter' || label.indexOf('next page')===0;
+    });
+    if(nextLink) nextHref=nextLink.href||'';
+  }
+  return JSON.stringify({title:document.title||'', url:location.href||'', text:chosen.text||'', headings:headings, links:packed.slice(0,60), controls:controls.slice(0,40), next:nextHref});
   } catch(e) { return JSON.stringify({ok:false, reason:String(e)}); }
 })()
 """

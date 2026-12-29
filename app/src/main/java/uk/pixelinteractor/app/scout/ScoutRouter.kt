@@ -216,8 +216,7 @@ object ScoutRouter {
             "OpenAlex" -> ""
             else -> yearWords(dates)
         }
-        val suffix = if (subject.isBlank()) "" else "best free $subject materials"
-        return listOf(base, minus, years, suffix).filter { it.isNotBlank() }.joinToString(" ").trim()
+        return listOf(base, minus, years).filter { it.isNotBlank() }.joinToString(" ").trim()
     }
 
     fun googleDates(dates: Dates): String {
