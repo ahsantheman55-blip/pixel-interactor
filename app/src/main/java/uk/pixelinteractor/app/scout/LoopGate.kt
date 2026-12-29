@@ -94,6 +94,19 @@ object LoopGate {
         if (ScoutRouter.isFamilyCommand(text) || ScoutEngines.named(text) != null) return true
         if (ScoutGate.matchedTrigger(text) != null) return true
         if (LoopPunct.hasEndAll(text) || LoopPunct.hasFullStop(text) || LoopPunct.isCancel(text)) return true
+        val extra = LoopPunct.normal(text)
+        if (extra.startsWith("ask ") || extra.startsWith("watson command ") || extra.startsWith("question starts ")) return true
+        if (extra in setOf(
+                "bring this back", "next ai", "back to watson", "phone navigation", "end phone navigation",
+                "curation mode", "what have i got", "follow that lead", "next lead", "whats left to check",
+                "another go", "wrap this up", "list my folders", "whats here", "resources", "buy this",
+                "open this in the youtube app", "turn the pause pulse on", "turn the pause pulse off",
+                "yes please", "no thanks", "send question now", "cancel question now", "repeat what i said"
+            )
+        ) return true
+        if (extra.startsWith("take this to ") || extra.startsWith("check this with ") || extra.startsWith("moving on to ")) return true
+        if (extra.startsWith("can we carry on with ") || extra.startsWith("go to website ")) return true
+        if (extra.startsWith("show my boxes by ") || extra.startsWith("compare ") || extra.startsWith("follow lead ")) return true
         return false
     }
 

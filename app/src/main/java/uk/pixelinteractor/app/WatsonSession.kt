@@ -40,6 +40,7 @@ object WatsonSession {
     var statusSink: ((String) -> Unit)? = null
     var shortlistSink: ((List<ShortItem>, Boolean) -> Unit)? = null
     @Volatile var watsonInForeground: Boolean = false
+    @Volatile var keepListening: Boolean = false
     var openEmbedded: ((String, String, String) -> Unit)? = null
     var captureEmbedded: (((String) -> Unit) -> Unit)? = null
     var hideEmbedded: (() -> Unit)? = null

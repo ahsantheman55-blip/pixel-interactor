@@ -300,6 +300,11 @@ $MATCHER
       if(u.searchParams.get('uddg')) return decodeURIComponent(u.searchParams.get('uddg'));
       if(u.pathname==='/url' && u.searchParams.get('q')) return u.searchParams.get('q');
       if(u.pathname==='/url' && u.searchParams.get('url')) return u.searchParams.get('url');
+      if(u.pathname==='/goto' || (u.pathname||'').indexOf('/goto')===0){
+        if(u.searchParams.get('url')) return u.searchParams.get('url');
+        if(u.searchParams.get('q')) return u.searchParams.get('q');
+        return href;
+      }
       var bing=u.searchParams.get('u');
       if(bing && bing.indexOf('a1')===0){
         var b=bing.substring(2).replace(/-/g,'+').replace(/_/g,'/');
@@ -334,7 +339,7 @@ $MATCHER
     href=decode(href||'');
     title=(title||'').trim();
     if(title.length<4 || !/^https?:/.test(href)) return;
-    if(/google\.|bing\.|duckduckgo\.|brave\.com|mojeek\.com|webcache|accounts\.google|consent\./.test(href)) return;
+    if(href.indexOf('/goto')<0 && /google\.|bing\.|duckduckgo\.|brave\.com|mojeek\.com|webcache|accounts\.google|consent\./.test(href)) return;
     if(seen[href]) return;
     seen[href]=true;
     hits.push({title:title.slice(0,120), url:href});
@@ -380,7 +385,8 @@ $MATCHER
       return JSON.stringify({consent:true, hits:[]});
     }
   }
-  return JSON.stringify({consent:false, hits:hits.slice(0,8)});
+  var shown=((document.body && document.body.innerText)||'').replace(/\s+/g,' ').trim().slice(0,240);
+  return JSON.stringify({consent:false, hits:hits.slice(0,8), shown:shown, title:document.title||''});
   } catch(e) { return JSON.stringify({ok:false, consent:false, hits:[], reason:String(e)}); }
 })()
 """

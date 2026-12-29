@@ -140,7 +140,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         WatsonSession.watsonInForeground = false
-        scoutListen?.pause()
+        if (!WatsonSession.keepListening && talk?.keepListening != true) scoutListen?.pause()
     }
 
     override fun onDestroy() {
@@ -271,6 +271,29 @@ class MainActivity : AppCompatActivity() {
         )
         controller.statusOnly = { text -> runOnUiThread { setStatus(text) } }
         controller.onDictating = { active -> runOnUiThread { scoutListen?.setDictating(active) } }
+        controller.onKeepListening = { keep ->
+            WatsonSession.keepListening = keep
+        }
+        controller.launchApp = { pkg ->
+            val launch = packageManager.getLaunchIntentForPackage(pkg)
+            if (launch == null) false
+            else {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }
+        }
+        controller.bringWatson = {
+            try {
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (WatsonSession.ready) WatsonSession.haptics.mark()
+            } catch (_: Exception) {
+                setStatus("I could not bring Watson forward. Tap the Watson notification to return.")
+            }
+        }
+        controller.clipboard = { text ->
+            val clip = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clip.setPrimaryClip(android.content.ClipData.newPlainText("Watson prompt", text))
+        }
         controller.shareFile = { file ->
             val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
             val send = Intent(Intent.ACTION_SEND).apply {
@@ -306,6 +329,7 @@ class MainActivity : AppCompatActivity() {
                     scoutListen?.speaking(speaking, talk?.readingDocument == true)
                     if (!speaking) talk?.onSpeechIdle()
                 }
+                talk?.tickHaptics(System.currentTimeMillis())
                 status.postDelayed(this, 200)
             }
         })

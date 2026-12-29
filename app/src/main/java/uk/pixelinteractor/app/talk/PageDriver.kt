@@ -158,8 +158,8 @@ class PageDriver(
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
                     val title = item.optString("title")
-                    val url = ResearchSearch.decodeUrl(item.optString("url"))
-                    if (title.isNotBlank() && url.startsWith("http")) hits += title to url
+                    val url = SerpLinks.openable(ResearchSearch.decodeUrl(item.optString("url")))
+                    if (SerpLinks.keep(title, url)) hits += title to url
                 }
             } catch (_: Exception) {
             }
