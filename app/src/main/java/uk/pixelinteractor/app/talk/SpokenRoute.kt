@@ -29,7 +29,22 @@ object SpokenRoute {
     }
 
     fun decide(raw: String, state: State): Decision {
+        val routed = ModeRouter.route(
+            raw,
+            ModeRouter.State(
+                mode = when {
+                    state.phone -> ModeRouter.Mode.APPLICATION
+                    state.curation || state.resource -> ModeRouter.Mode.RESEARCH
+                    else -> ModeRouter.Mode.FREE
+                },
+                listing = state.phone,
+                curation = state.curation
+            )
+        )
         val cleaned = LoopPunct.commandForm(LoopClean.clean(CommandMatch.unwrap(raw)))
+        if (routed.step != "free") {
+            return Decision(modeOf(state), cleaned, routed.action)
+        }
         val lower = LoopPunct.normal(cleaned)
         val mode = modeOf(state)
         val owner = when (mode) {

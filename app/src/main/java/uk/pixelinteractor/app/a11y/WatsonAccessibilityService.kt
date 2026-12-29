@@ -179,8 +179,11 @@ class WatsonAccessibilityService : AccessibilityService() {
         return gestured
     }
 
-    fun captureAndRead() {
-        if (android.os.Build.VERSION.SDK_INT < 30) return
+    fun captureAndRead(done: (List<uk.pixelinteractor.app.trouble.OcrReader.Line>) -> Unit = {}) {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            done(emptyList())
+            return
+        }
         takeScreenshot(
             android.view.Display.DEFAULT_DISPLAY,
             screenshotExecutor,
@@ -188,15 +191,13 @@ class WatsonAccessibilityService : AccessibilityService() {
                 override fun onSuccess(screenshot: ScreenshotResult) {
                     val bitmap = android.graphics.Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
                     screenshot.hardwareBuffer.close()
-                    if (bitmap == null) return
-                    uk.pixelinteractor.app.trouble.OcrReader.readPositions(bitmap) { spoken ->
-                        uk.pixelinteractor.app.WatsonSession.speak(
-                            this@WatsonAccessibilityService,
-                            spoken
-                        )
+                    if (bitmap == null) {
+                        done(emptyList())
+                        return
                     }
+                    uk.pixelinteractor.app.trouble.OcrReader.readLines(bitmap, done)
                 }
-                override fun onFailure(errorCode: Int) {}
+                override fun onFailure(errorCode: Int) { done(emptyList()) }
             }
         )
     }

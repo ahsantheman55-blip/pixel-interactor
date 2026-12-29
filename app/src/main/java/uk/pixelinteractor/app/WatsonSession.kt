@@ -110,6 +110,9 @@ object WatsonSession {
             },
             canListen = { navigator.awake && !tts.speaking }
         )
+        WatsonAccessibilityService.instance?.onLearnedControl = { label, viewId ->
+            // Bound again from TalkController when learning starts.
+        }
         WatsonAccessibilityService.instance?.onAppChanged = { pkg ->
             store.update { it.copy(lastApp = pkg) }
             if (pkg.isNotBlank()) {

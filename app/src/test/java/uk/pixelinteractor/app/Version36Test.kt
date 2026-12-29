@@ -65,12 +65,12 @@ class Version36Test {
     fun spokenRouteUsesExplicitMode() {
         assertEquals("phone", SpokenRoute.decide("next", SpokenRoute.State(phone = true)).owner)
         assertEquals("phone", SpokenRoute.decide("go back", SpokenRoute.State(phone = true)).owner)
-        assertEquals("resource", SpokenRoute.decide("open 2", SpokenRoute.State(resource = true)).owner)
-        assertEquals("resource", SpokenRoute.decide("keep 2", SpokenRoute.State(resource = true)).owner)
+        assertEquals("research", SpokenRoute.decide("open 2", SpokenRoute.State(resource = true)).owner)
+        assertEquals("research", SpokenRoute.decide("keep 2", SpokenRoute.State(resource = true)).owner)
         assertEquals("legacy", SpokenRoute.decide("open 2", SpokenRoute.State()).owner)
         assertEquals("watson094", SpokenRoute.decide("open this in the youtube app", SpokenRoute.State()).owner)
         assertEquals("watson094", SpokenRoute.decide("back to the list", SpokenRoute.State()).owner)
-        assertEquals("watson094", SpokenRoute.decide("back to watson", SpokenRoute.State()).owner)
+        assertEquals("back to watson", SpokenRoute.decide("back to watson", SpokenRoute.State()).owner)
     }
 
     @Test

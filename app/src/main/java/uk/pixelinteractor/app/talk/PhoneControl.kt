@@ -11,13 +11,13 @@ object PhoneControl {
         val reason: String = ""
     )
 
-    fun tapTarget(listing: ControlBook.Listing, command: String): Tap {
+    fun tapTarget(listing: ControlBook.Listing, command: String, cursor: Int = 0): Tap {
         val lower = command.lowercase().trim()
         val name = lower.removePrefix("tap").trim()
-        val number = PlaylistName.number(name.ifBlank { lower })
+        val number = PlaylistName.number(name.ifBlank { if (lower == "tap") "" else lower })
         val held = when {
             number != null -> ControlBook.byNumber(listing, number)
-            name.isBlank() -> listing.entries.firstOrNull()
+            name.isBlank() || lower == "tap" -> listing.entries.getOrNull(cursor)
             else -> ControlBook.byName(listing, name)
         }
         if (held == null) {
@@ -26,8 +26,8 @@ object PhoneControl {
         return Tap(held, held.number, false)
     }
 
-    fun confirmSame(listing: ControlBook.Listing, current: List<ControlBook.Entry>, command: String): Tap {
-        val first = tapTarget(listing, command)
+    fun confirmSame(listing: ControlBook.Listing, current: List<ControlBook.Entry>, command: String, cursor: Int = 0): Tap {
+        val first = tapTarget(listing, command, cursor)
         val held = first.entry ?: return first
         val found = ControlBook.refind(held, current)
             ?: return Tap(null, held.number, true, "I cannot find control ${held.number}, ${held.name}, any more. I will not tap something else.")

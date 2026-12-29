@@ -71,6 +71,55 @@ class Watson094(private val dir: File) {
     var headingLevel = 0
     val recentApps = mutableListOf<String>()
     var blockedUrl = ""
+    var activeMode = ModeRouter.Mode.FREE
+    var lastList = ""
+    var currentDocUrl = ""
+    var mediaContext = false
+    var autoSaveSession = false
+    var pendingSave = ""
+    var switcherCards: List<String> = emptyList()
+    var browseKind = ""
+    var browseIndex = 0
+    var browseItems: List<String> = emptyList()
+    var headingLevelFilter = 0
+    val learnedControls = mutableListOf<String>()
+    var controlGuess = ""
+
+    fun routerState() = ModeRouter.State(
+        mode = activeMode,
+        pendingYesNo = pendingGuess.isNotBlank() || pendingConfirm.isNotBlank() || pendingPaywallQuery.isNotBlank() || pendingSave.isNotBlank(),
+        listing = listingControls,
+        lastList = lastList,
+        curation = curation
+    )
+
+    fun enterMode(mode: ModeRouter.Mode, curationOn: Boolean = false, internet: Boolean = false) {
+        listingControls = false
+        controlOffset = 0
+        phoneCursor = 0
+        pendingConfirm = ""
+        browseKind = ""
+        browseItems = emptyList()
+        activeMode = mode
+        phoneMode = mode == ModeRouter.Mode.APPLICATION
+        curation = curationOn && mode == ModeRouter.Mode.RESEARCH
+        internetSession = internet && mode == ModeRouter.Mode.RESEARCH
+        if (!internetSession) onwardLinks = emptyList()
+        mediaContext = mode == ModeRouter.Mode.ENTERTAINMENT
+        resourceMode = false
+    }
+
+    fun leaveMode() {
+        enterMode(ModeRouter.Mode.FREE)
+        askCollecting = false
+    }
+
+    private fun mediaKindOf(url: String): String = when {
+        uk.pixelinteractor.app.youtube.YouTubeLinks.channelUrl(url) != null -> "channel"
+        uk.pixelinteractor.app.youtube.YouTubeLinks.playlistUrl(url) != null -> "playlist"
+        uk.pixelinteractor.app.youtube.YouTubeLinks.videoUrl(url) != null -> "video"
+        else -> "link"
+    }
 
     init {
         loadBuys()
@@ -372,7 +421,10 @@ class Watson094(private val dir: File) {
         if (lower == "next five") {
             if (rankedView.isEmpty()) rankedView = ranked()
             curationOffset += 5
-            return Reply(true, speakItems(rankedView.drop(curationOffset).take(5), curationOffset))
+            val page = rankedView.drop(curationOffset).take(5)
+            rememberSpoken(page)
+            lastList = "curation"
+            return Reply(true, speakItems(page, curationOffset))
         }
         if (lower == "critical only") return showRanked(ranked(criticalOnly = true))
         if (lower == "only audio") return showRanked(ranked(typeOnly = "audio"))
@@ -719,6 +771,12 @@ class Watson094(private val dir: File) {
             return if (topic.isBlank()) Reply(true, "Internet session started. Say a topic, then end all.")
             else Reply(true, "Internet session started.", search = topic)
         }
+        if (lower == "end internet session" || lower == "leave the internet" || lower == "stop the internet session") {
+            internetSession = false
+            onwardLinks = emptyList()
+            lastList = ""
+            return Reply(true, "Internet session ended.")
+        }
         if (internetSession && (lower == "keep going" || lower == "go further")) {
             if (crawlCount >= 4) return Reply(true, "I will stop automatic crawling here. Open a link or say follow that lead.")
             crawlCount += 1
@@ -739,8 +797,8 @@ class Watson094(private val dir: File) {
                     title, body, currentDocTitle.ifBlank { "page" }, folders.current.ifBlank { title },
                     "saved because you asked to keep it for ${boxes.spokenName(box)}",
                     if (body.length > 800) "heavy" else "light",
-                    link = "",
-                    mediaKind = if (box == "media") "video" else "",
+                    link = currentDocUrl,
+                    mediaKind = if (box == "media") mediaKindOf(currentDocUrl) else "",
                     storage = if (box == "media") "online only" else ""
                 )
             )
@@ -750,6 +808,8 @@ class Watson094(private val dir: File) {
             val box = boxes.canonical(it.groupValues[1])
             if (box.isBlank() || !lower.contains("box") && box !in setOf("contacts", "tradespeople")) return@let
             val items = boxes.list(box)
+            if (box == "media") mediaContext = true
+            lastList = "box"
             return Reply(true, if (items.isEmpty()) "${boxes.spokenName(box)} is empty." else items.mapIndexed { i, item -> "${i + 1}. ${item.title}" }.joinToString(". "))
         }
         Regex("""(?i)^(?:curate|sort) (?:the )?(.+?)(?: box)?$""").find(text)?.let {

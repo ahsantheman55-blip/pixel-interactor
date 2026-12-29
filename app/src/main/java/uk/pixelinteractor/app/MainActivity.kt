@@ -405,7 +405,12 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             scoutListen?.machine()?.wake()
-            val place = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance?.foregroundPackage.orEmpty()
+            val pkg = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance?.foregroundPackage.orEmpty()
+            val place = try {
+                if (pkg.isBlank()) "" else packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+            } catch (_: Exception) {
+                ""
+            }
             WatsonSession.speak(this, if (place.isBlank()) "I'm awake." else "I'm awake. You are in $place.")
             talk?.expectReply()
             if (rest.isNotBlank() && rest != "back please" && rest != "back") talk?.hear(rest, spoken = true)
