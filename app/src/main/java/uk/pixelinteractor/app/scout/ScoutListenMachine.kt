@@ -57,8 +57,11 @@ class ScoutListenMachine(
     private var hapticArmed = true
     private var hardErrors = 0
     private var lastErrorSpeechAt = Long.MIN_VALUE / 4
+    private var failureStartedAt = 0L
     private var startedAt = 0L
     private var startupSampleUsed = false
+    private var mumbleSpoken = false
+    private var openQuoteAt = 0L
 
     fun onForeground(now: Long): List<Effect> {
         if (startedAt == 0L) startedAt = now
@@ -80,6 +83,7 @@ class ScoutListenMachine(
     fun onSpeaking(active: Boolean, now: Long): List<Effect> {
         speaking = active
         if (active) {
+            clearHeard()
             clearQuoteWait()
             generation += 1
             return listOf(Effect.Cancel)
@@ -91,6 +95,7 @@ class ScoutListenMachine(
     fun onPending(active: Boolean, now: Long): List<Effect> {
         pending = active
         if (active) {
+            clearHeard()
             clearQuoteWait()
             pendingSince = now
             generation += 1
@@ -128,7 +133,6 @@ class ScoutListenMachine(
     fun onReady(now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
-        hardErrors = 0
         if (sleeping || !hapticArmed) return emptyList()
         hapticArmed = false
         return listOf(Effect.Haptic)
@@ -137,9 +141,10 @@ class ScoutListenMachine(
     fun onPartial(text: String, now: Long, gen: Int): List<Effect> {
         if (gen != generation || text.isBlank()) return emptyList()
         lastCallbackAt = now
-        partial = text.trim()
+        partial = LoopClean.clean(text)
         heard = joined()
         noteSpeech(now)
+        if (ScoutGate.hasQuoteMarker(heard) && !ScoutGate.hasClosedQuote(heard)) openQuoteAt = now
         if (ScoutGate.hasClosedQuote(heard)) {
             quoteClosed = true
             quoteBeeped = false
@@ -182,29 +187,38 @@ class ScoutListenMachine(
         if (gen != generation) return emptyList()
         lastCallbackAt = now
         if (text.isNotBlank()) {
-            partial = text.trim()
+            partial = LoopClean.clean(text)
             commitPartial()
         }
         heard = joined()
-        return finishOrHold(now)
+        hardErrors = 0
+        failureStartedAt = 0
+        if (LoopGate.isShortCommand(heard)) return deliver(now)
+        holdUntil = lastSpeechAt + silenceMs
+        return listOf(Effect.Later(700), Effect.Start)
     }
 
     fun onSilenceEnd(now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
+        if (partial.isNotBlank()) commitPartial()
         if (joined().isBlank()) {
-            return reconnect(now, 250)
+            return reconnect(now, 700)
         }
         heard = joined()
         holdUntil = lastSpeechAt + silenceMs
-        return listOf(Effect.Later(250), Effect.Start)
+        return listOf(Effect.Later(700), Effect.Start)
     }
 
     fun onError(hard: Boolean, reason: String, now: Long, gen: Int): List<Effect> {
         if (gen != generation) return emptyList()
         lastCallbackAt = now
-        if (!hard) return reconnect(now, 250)
+        if (!hard) {
+            if (partial.isNotBlank()) commitPartial()
+            return reconnect(now, 700)
+        }
         hardErrors += 1
+        if (failureStartedAt == 0L) failureStartedAt = now
         val delay = when (hardErrors) {
             1 -> 1000L
             2 -> 2000L
@@ -214,8 +228,8 @@ class ScoutListenMachine(
         phase = Phase.BACKOFF
         backoffUntil = now + delay
         generation += 1
-        val effects = mutableListOf<Effect>(Effect.Recreate, Effect.Later(delay))
-        if (!sleeping && now - lastErrorSpeechAt >= 60000) {
+        val effects = mutableListOf<Effect>(if (hardErrors >= 3) Effect.Recreate else Effect.Stop, Effect.Later(delay))
+        if (!sleeping && now - failureStartedAt >= 30000 && now - lastErrorSpeechAt >= 30000) {
             lastErrorSpeechAt = now
             effects += Effect.Speak(reason)
         }
@@ -236,6 +250,10 @@ class ScoutListenMachine(
                 return deliver(now)
             }
         }
+        if (openQuoteAt > 0 && !ScoutGate.hasClosedQuote(joined()) && now - openQuoteAt >= 8000 && now - lastSpeechAt >= silenceMs) {
+            openQuoteAt = 0
+            return deliver(now)
+        }
         if (utteranceStartedAt > 0 && now - utteranceStartedAt >= maxUtteranceMs && joined().isNotBlank()) {
             return deliver(now)
         }
@@ -246,7 +264,7 @@ class ScoutListenMachine(
         if (!quoteClosed && (phase == Phase.LISTENING || phase == Phase.SLEEP) && speechStarted && now - lastSpeechAt >= silenceMs) {
             return finishOrHold(now)
         }
-        if (phase != Phase.OFF && lastCallbackAt > 0 && now - lastCallbackAt >= healthMs) {
+        if ((phase == Phase.LISTENING || phase == Phase.SLEEP || phase == Phase.QUOTE_WAIT) && !speaking && !pending && lastCallbackAt > 0 && now - lastCallbackAt >= healthMs) {
             generation += 1
             lastCallbackAt = now
             return listOf(Effect.Recreate, Effect.Start)
@@ -313,6 +331,17 @@ class ScoutListenMachine(
         quoteBeeped = false
         quoteBeepAt = 0
         quoteWaitAt = 0
+        openQuoteAt = 0
+    }
+
+    private fun clearHeard() {
+        committed = ""
+        partial = ""
+        heard = ""
+        speechStarted = false
+        speechEnded = false
+        holdUntil = 0
+        utteranceStartedAt = 0
     }
 
     fun shouldListen(now: Long): Boolean =
@@ -337,11 +366,19 @@ class ScoutListenMachine(
     }
 
     private fun finishOrHold(now: Long): List<Effect> {
-        if (ScoutGate.hasClosedQuote(heard)) {
-            quoteClosed = true
-            phase = Phase.QUOTE_WAIT
-            quoteWaitAt = now
+        if (ScoutGate.hasClosedQuote(heard) || (ScoutGate.hasQuoteMarker(heard) && !ScoutGate.hasClosedQuote(heard) && openQuoteAt > 0 && System.currentTimeMillis() - openQuoteAt < 8000)) {
+            if (ScoutGate.hasClosedQuote(heard)) {
+                quoteClosed = true
+                phase = Phase.QUOTE_WAIT
+                quoteWaitAt = now
+            }
             return emptyList()
+        }
+        if (LoopClean.isMumble(heard)) {
+            val speak = if (!mumbleSpoken) listOf(Effect.Speak("I heard a mumble.")) else emptyList()
+            mumbleSpoken = true
+            clearHeard()
+            return speak
         }
         return deliver(now)
     }

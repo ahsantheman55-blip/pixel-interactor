@@ -39,6 +39,10 @@ class PageDriver(
     fun prepare() {
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
+        webView.isFocusable = false
+        webView.isFocusableInTouchMode = false
+        holdSearchPages(true)
+        presetGoogleConsent()
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         webView.settings.setSupportMultipleWindows(false)
@@ -82,7 +86,28 @@ class PageDriver(
         pageOpen = true
         lastFinishedUrl = ""
         webView.visibility = android.view.View.VISIBLE
+        if (url.contains("google.")) {
+            webView.settings.userAgentString = DESKTOP_UA
+        }
         webView.loadUrl(httpsUrl(url))
+    }
+
+    fun holdSearchPages(hold: Boolean) {
+        webView.importantForAccessibility = if (hold) {
+            android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        } else {
+            android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        webView.isFocusable = !hold
+        webView.isFocusableInTouchMode = !hold
+    }
+
+    private fun presetGoogleConsent() {
+        try {
+            CookieManager.getInstance().setCookie("https://www.google.com", "SOCS=CAESHAgBEhJnd3NfMjAyNDA1MjktMF9SQzIaAmVuIAEaBgiA_LyuBg; Domain=.google.com; Path=/")
+            CookieManager.getInstance().flush()
+        } catch (_: Exception) {
+        }
     }
 
     fun back(): Boolean {
@@ -172,6 +197,7 @@ class PageDriver(
     }
 
     companion object {
+        const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         fun httpsUrl(url: String): String {
             return if (url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
         }

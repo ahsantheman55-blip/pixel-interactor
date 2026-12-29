@@ -4,7 +4,8 @@
     android:layout_height="match_parent"
     android:background="#FF101418"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="16dp"
+    android:focusable="true">
 
     <TextView
         android:id="@+id/title"
@@ -29,14 +30,25 @@
         android:textColor="#FFF4F1E8"
         android:textSize="20sp" />
 
+    <TextView
+        android:id="@+id/typedCommandLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:labelFor="@id/typedCommand"
+        android:text="Type a command"
+        android:textColor="#FFD5D0C4"
+        android:textSize="16sp" />
+
     <EditText
         android:id="@+id/typedCommand"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:contentDescription="Typed command"
+        android:layout_marginTop="4dp"
         android:hint="Type a command"
+        android:imeOptions="actionGo"
         android:importantForAccessibility="yes"
+        android:inputType="text"
         android:minHeight="56dp"
         android:textColor="#FFF4F1E8"
         android:textColorHint="#FFD5D0C4"

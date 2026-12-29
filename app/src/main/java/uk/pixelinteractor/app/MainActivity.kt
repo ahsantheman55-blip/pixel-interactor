@@ -40,9 +40,23 @@ class MainActivity : AppCompatActivity() {
         WatsonSession.ensure(this)
         bindTalk()
         bindScoutListen()
-        findViewById<Button>(R.id.runCommand).setOnClickListener {
-            val typed = findViewById<EditText>(R.id.typedCommand).text?.toString().orEmpty()
+        val typedBox = findViewById<EditText>(R.id.typedCommand)
+        fun runTyped() {
+            val typed = typedBox.text?.toString().orEmpty()
+            typedBox.setText("")
+            scoutListen?.pause()
             talk?.hear(typed, spoken = false)
+            scoutListen?.start()
+        }
+        findViewById<Button>(R.id.runCommand).setOnClickListener { runTyped() }
+        typedBox.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO) {
+                runTyped()
+                true
+            } else false
+        }
+        typedBox.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) scoutListen?.pause() else scoutListen?.start()
         }
         findViewById<Button>(R.id.saveOpenAlexKey).setOnClickListener {
             WatsonSession.store.setOpenAlexKey(findViewById<EditText>(R.id.openAlexKey).text?.toString().orEmpty())
@@ -277,6 +291,13 @@ class MainActivity : AppCompatActivity() {
                 if (speaking != lastSpeaking) {
                     lastSpeaking = speaking
                     scoutListen?.speaking(speaking)
+                    if (speaking) {
+                        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+                        audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, 0)
+                    } else {
+                        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+                        audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0)
+                    }
                 }
                 status.postDelayed(this, 200)
             }

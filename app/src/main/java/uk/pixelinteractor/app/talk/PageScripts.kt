@@ -290,6 +290,7 @@ $MATCHER
       var u=new URL(href, location.href);
       if(u.searchParams.get('uddg')) return decodeURIComponent(u.searchParams.get('uddg'));
       if(u.pathname==='/url' && u.searchParams.get('q')) return u.searchParams.get('q');
+      if(u.pathname==='/url' && u.searchParams.get('url')) return u.searchParams.get('url');
       var bing=u.searchParams.get('u');
       if(bing && bing.indexOf('a1')===0){
         var b=bing.substring(2).replace(/-/g,'+').replace(/_/g,'/');
@@ -329,9 +330,14 @@ $MATCHER
     seen[href]=true;
     hits.push({title:title.slice(0,120), url:href});
   }
-  [].slice.call(document.querySelectorAll('a h3')).forEach(function(h){
-    var a=h.closest('a');
+  [].slice.call(document.querySelectorAll('a h3, a [role=heading], div[role=heading], [role=heading]')).forEach(function(h){
+    var a=h.closest('a') || (h.parentElement && h.parentElement.closest('a'));
     if(a) add(h.innerText||a.innerText, a.href);
+  });
+  [].slice.call(document.querySelectorAll('div.g, div[data-sokoban-container], div.MjjYud, div.Gx5Zad')).forEach(function(box){
+    var a=box.querySelector('a[href]');
+    var h=box.querySelector('h3, [role=heading]');
+    if(a) add((h && h.innerText) || a.innerText, a.href);
   });
   [].slice.call(document.querySelectorAll('li.b_algo')).forEach(function(li){
     var a=li.querySelector('h2 a, a.tilk, h2');
@@ -348,15 +354,12 @@ $MATCHER
   if(blockedPage()){
     return JSON.stringify({consent:false, blocked:true, hits:[]});
   }
-  if(!hits.length){
-    [].slice.call(document.querySelectorAll('a[href]')).forEach(function(a){ add(a.innerText, a.href); });
-  }
   var allowConsent = consentPage() || hits.length===0;
   var clicks = window.__watsonConsentClicks||0;
   if(allowConsent && clicks<1){
-    var consent=[].slice.call(document.querySelectorAll('button,input[type=submit]')).filter(function(el){
+    var consent=[].slice.call(document.querySelectorAll('button,input[type=submit],div[role=button],form button')).filter(function(el){
       var t=((el.innerText||el.value||'')+'').toLowerCase().trim();
-      return t==='accept all' || t==='i agree' || t==='accept' || t==='accept all cookies' || t.indexOf('accept all')===0;
+      return t==='accept all' || t==='reject all' || t==='i agree' || t==='accept' || t==='accept all cookies' || t.indexOf('accept all')===0 || t.indexOf('reject all')===0;
     })[0];
     if(consent){
       window.__watsonConsentClicks=clicks+1;

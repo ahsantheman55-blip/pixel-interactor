@@ -42,19 +42,11 @@ object ScoutRouter {
     )
 
     private val engineNames = listOf(
-        "majestic search engine" to "Mojeek",
         "duck duck go" to "DuckDuckGo",
         "duckduckgo" to "DuckDuckGo",
-        "open a lex" to "OpenAlex",
-        "openalytics" to "OpenAlex",
         "open alex" to "OpenAlex",
         "openalex" to "OpenAlex",
-        "mo jeek" to "Mojeek",
-        "mojeek's" to "Mojeek",
-        "mojeeks" to "Mojeek",
         "mojeek" to "Mojeek",
-        "majik" to "Mojeek",
-        "mojic" to "Mojeek",
         "google" to "Google",
         "brave" to "Brave",
         "bing" to "Bing"

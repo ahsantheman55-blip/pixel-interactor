@@ -77,6 +77,16 @@ class TalkController(
     private var pendingMainHits: List<ResearchSearch.Hit> = emptyList()
     private var pendingMainEngine = ""
     private var scoutSiteEngine = "Google"
+    private var mediaPlaying = false
+    private var lastYoutubeUrl = ""
+    private var lastYoutubeTitle = ""
+    private var loopItems: List<uk.pixelinteractor.app.scout.LoopGate.Item> = emptyList()
+    private var loopIndex = 0
+    private var loopGroups: MutableList<Pair<String, List<ResearchSearch.Hit>>> = mutableListOf()
+    private var loopNews = false
+    private val playlists = uk.pixelinteractor.app.research.PlaylistStore(java.io.File(context.filesDir, "watson_playlists.json"))
+    private var playlistQueue: List<uk.pixelinteractor.app.research.PlaylistStore.Item> = emptyList()
+    private var playlistAt = 0
     private var expectedUntil = 0L
     var statusOnly: ((String) -> Unit)? = null
 
@@ -101,6 +111,8 @@ class TalkController(
 
     fun onPage(snapshot: PageDriver.Snapshot) {
         if (pendingSerpQuery.isNotBlank()) {
+            val url = snapshot.url.lowercase()
+            if (url.isBlank() || url == "about:blank" || url.contains("consent.google.")) return
             pageTitle = snapshot.title
             pageUrl = snapshot.url
             pageText = snapshot.text
@@ -130,8 +142,29 @@ class TalkController(
             return
         }
         cancelSerp()
-        val command = TalkCommands.parse(text)
-        if (uk.pixelinteractor.app.scout.ScoutRouter.isNavigationUtterance(text) || isAppCommand(command.kind)) {
+        val cleaned = uk.pixelinteractor.app.scout.LoopClean.clean(text)
+        if (spoken) {
+            val expected = System.currentTimeMillis() < expectedUntil
+            if (!uk.pixelinteractor.app.scout.LoopGate.accepts(cleaned, expected, mediaPlaying) &&
+                !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(cleaned)
+            ) {
+                statusOnly?.invoke("Ignored")
+                return
+            }
+        }
+        if (listMode == "results" && scoutHits.isNotEmpty() && cleaned.split(" ").size <= 4 && !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(cleaned)) {
+            val hit = scoutHits.firstOrNull { it.title.contains(cleaned, true) }
+            if (hit != null) {
+                ignoreSearchPages = false
+                driver.holdSearchPages(false)
+                speak("Opening ${hit.title}.")
+                driver.open(hit.url)
+                return
+            }
+        }
+        handleLoop(cleaned, spoken)?.let { return }
+        val command = TalkCommands.parse(cleaned)
+        if (uk.pixelinteractor.app.scout.ScoutRouter.isNavigationUtterance(cleaned) || isAppCommand(command.kind)) {
             if (command.kind != TalkCommands.Kind.PICK) lastClear = false
             dispatchCommand(command, text)
             return
@@ -175,7 +208,114 @@ class TalkController(
             scout(command.argument.ifBlank { text })
             return
         }
-        dispatchCommand(command, text)
+        dispatchCommand(command, cleaned)
+    }
+
+    private fun handleLoop(text: String, spoken: Boolean): Boolean? {
+        val lower = text.lowercase().trim()
+        if (lower == "use google") {
+            if (lastScoutQuery.isNotBlank()) scout(lastScoutQuery)
+            else speak("There is no last search to rerun.")
+            return true
+        }
+        if (lower.startsWith("trust this site for ")) {
+            val subject = lower.removePrefix("trust this site for ").trim()
+            val host = hostOf(pageUrl)
+            if (host.isBlank()) speak("No page is open to trust.")
+            else {
+                uk.pixelinteractor.app.scout.PortalGroups.trust(host, subject)
+                speak("Trusted $host for $subject.")
+            }
+            return true
+        }
+        if (lower == "back to research" || (mediaPlaying && lower.startsWith("search"))) {
+            mediaPlaying = false
+            driver.eval(PageScripts.media("pause")) { }
+            if (lower.startsWith("search")) scout(text)
+            else speak("Back to research. Media paused.")
+            return true
+        }
+        if (lower.startsWith("play ") && lower.contains("youtube")) {
+            playYoutube(lower.substringAfter("play ").substringBefore(" on youtube").trim())
+            return true
+        }
+        if (lower == "pause") {
+            driver.eval(PageScripts.media("pause")) { speak("Paused.") }
+            return true
+        }
+        if (lower == "resume" || lower == "play") {
+            driver.eval(PageScripts.media("play")) { speak("Playing.") }
+            mediaPlaying = true
+            return true
+        }
+        if (lower == "add to playlist") {
+            if (lastYoutubeUrl.isBlank()) speak("Nothing is playing to add.")
+            else {
+                playlists.add("Watson", uk.pixelinteractor.app.research.PlaylistStore.Item(lastYoutubeTitle.ifBlank { "Track" }, lastYoutubeUrl, "youtube"))
+                speak("Added to the playlist.")
+            }
+            return true
+        }
+        if (lower == "play playlist") {
+            val list = playlists.find("Watson")
+            if (list == null || list.items.isEmpty()) speak("The playlist is empty.")
+            else {
+                playlistQueue = list.items
+                playlistAt = 0
+                openMedia(playlistQueue.first().url, playlistQueue.first().title)
+            }
+            return true
+        }
+        if (lower == "next track") {
+            if (playlistQueue.isEmpty()) speak("No playlist is playing.")
+            else {
+                playlistAt = (playlistAt + 1).coerceAtMost(playlistQueue.lastIndex)
+                openMedia(playlistQueue[playlistAt].url, playlistQueue[playlistAt].title)
+            }
+            return true
+        }
+        val expected = System.currentTimeMillis() < expectedUntil
+        val request = uk.pixelinteractor.app.scout.LoopGate.parse(text, expected && uk.pixelinteractor.app.scout.LoopGate.opener(text) == null)
+        if (request != null && request.items.isNotEmpty() && (uk.pixelinteractor.app.scout.LoopGate.opener(text) != null || expected)) {
+            speak(uk.pixelinteractor.app.scout.LoopGate.spokenList(request))
+            loopItems = request.items
+            loopIndex = 0
+            loopGroups = mutableListOf()
+            loopNews = request.news
+            scout(request.items.first().query)
+            return true
+        }
+        if (spoken && uk.pixelinteractor.app.scout.LoopGate.opener(text) == null && !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(text) && !expected) {
+            statusOnly?.invoke("Ignored")
+            return true
+        }
+        return null
+    }
+
+    private fun playYoutube(query: String) {
+        speak("Searching YouTube for $query.")
+        background {
+            val hits = try {
+                uk.pixelinteractor.app.research.YoutubeSearch.search(query)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            main.post {
+                val hit = hits.firstOrNull()
+                if (hit == null) speak("No YouTube results came back.")
+                else openMedia(hit.embedUrl(), hit.title)
+            }
+        }
+    }
+
+    private fun openMedia(url: String, title: String) {
+        lastYoutubeUrl = url
+        lastYoutubeTitle = title
+        mediaPlaying = true
+        ignoreSearchPages = false
+        driver.holdSearchPages(false)
+        speak("Playing $title.")
+        driver.open(url)
     }
 
     private fun isAppCommand(kind: TalkCommands.Kind): Boolean {
@@ -356,12 +496,13 @@ class TalkController(
         )
         scoutFilters = usable
         scoutCompare = built.group == "compare"
-        scoutChain = uk.pixelinteractor.app.scout.ScoutEngines.order(chosen)
+        scoutChain = if (chosen != null && chosen != "Google") listOf(chosen) else listOf("Google")
         scoutChainIndex = 0
         scoutSearchId += 1
         scoutAnnounced = false
         scoutRunning = true
         ignoreSearchPages = true
+        driver.holdSearchPages(true)
         val startingEngine = scoutChain.first()
         val chosenNonDefault = chosen != null && chosen != "Google"
         speak(uk.pixelinteractor.app.scout.ScoutRouter.startSpeech(startingEngine, spoken, chosenNonDefault))
@@ -374,7 +515,7 @@ class TalkController(
         if (scoutChainIndex >= scoutChain.size) {
             scoutRunning = false
             onBusy(false)
-            speak("No results came back.")
+            speak("Google didn't return results. Say use Mojeek or try again.")
             return
         }
         val engine = scoutChain[scoutChainIndex]
@@ -414,8 +555,8 @@ class TalkController(
         pendingFilters = scoutFilters
         serpConsentClicks = 0
         serpGeneration += 1
-        driver.open(engineUrl(engine, scoutWebQuery))
-        armSerpTimeout(serpGeneration)
+        driver.open(engineUrl(engine, if (loopNews) "$scoutWebQuery news" else scoutWebQuery))
+        armSerpTimeout(serpGeneration, if (engine == "Google") 15000 else 10000)
     }
 
     private fun engineUrl(engine: String, query: String): String = when (engine) {
@@ -441,6 +582,27 @@ class TalkController(
     }
 
     private fun finishScoutPresent(hits: List<ResearchSearch.Hit>, engine: String) {
+        val ranked = uk.pixelinteractor.app.scout.PortalGroups.rank(hits, scoutPlainQuery, loopNews)
+        if (loopItems.size > 1) {
+            loopGroups += (loopItems.getOrNull(loopIndex)?.topic ?: scoutPlainQuery) to ranked
+            loopIndex += 1
+            if (loopIndex < loopItems.size) {
+                scout(loopItems[loopIndex].query)
+                return
+            }
+            val merged = mutableListOf<ResearchSearch.Hit>()
+            loopGroups.forEach { merged += it.second }
+            scoutRunning = false
+            ignoreSearchPages = true
+            pendingSiteSerp = false
+            onBusy(false)
+            lastScoutEngine = engine
+            scoutHits = merged
+            scoutOffset = 0
+            scoutAnnounced = true
+            showGroupedPage()
+            return
+        }
         scoutRunning = false
         ignoreSearchPages = true
         pendingSiteSerp = false
@@ -448,10 +610,25 @@ class TalkController(
         pendingSerpQuery = ""
         pendingScoutSerp = false
         lastScoutEngine = engine
-        scoutHits = hits
+        scoutHits = ranked
         scoutOffset = 0
         scoutAnnounced = true
         showScoutPage()
+    }
+
+    private fun showGroupedPage() {
+        listMode = "results"
+        var number = 1
+        val spoken = loopGroups.joinToString(" ") { (topic, hits) ->
+            val slice = hits.take(3)
+            val line = slice.joinToString(". ") { hit ->
+                val bit = "$number. ${hit.title}, ${hit.source}"
+                number += 1
+                bit
+            }
+            "$topic. $line"
+        }
+        speak("From $lastScoutEngine. $spoken Say a number to open it.")
     }
 
     private fun runSiteSearch(searchId: Int) {
@@ -663,12 +840,12 @@ class TalkController(
         armSerpBound(serpGeneration)
     }
 
-    private fun armSerpTimeout(generation: Int) {
+    private fun armSerpTimeout(generation: Int, timeoutMs: Long = 10000) {
         main.postDelayed({
             if (generation == serpGeneration && pendingSerpQuery.isNotBlank()) {
                 advanceSerp("timeout")
             }
-        }, 10000)
+        }, timeoutMs)
     }
 
     private fun cancelSerp() {
@@ -704,7 +881,13 @@ class TalkController(
                 }
                 return@extractSerp
             }
-            if (hits.isEmpty()) {
+            val cleanHits = hits.filter { !uk.pixelinteractor.app.scout.PortalGroups.isSearchEngine(it.second) }
+            if (cleanHits.isEmpty()) {
+                if (serpConsentClicks < 3) {
+                    serpConsentClicks += 1
+                    main.postDelayed({ handleSerpPage(generation) }, 1000)
+                    return@extractSerp
+                }
                 if (pendingSiteSerp) {
                     logScoutFailure("site", "empty")
                     advanceSiteSearch()
@@ -714,7 +897,7 @@ class TalkController(
                 advanceSerp("empty")
                 return@extractSerp
             }
-            finishSerp(hits, query)
+            finishSerp(cleanHits, query)
         }
     }
 
@@ -841,6 +1024,7 @@ class TalkController(
                 if (hit == null) speak("There is no result $number.")
                 else {
                     ignoreSearchPages = false
+                    driver.holdSearchPages(false)
                     speak("Opening ${hit.title}.")
                     driver.open(hit.url)
                 }

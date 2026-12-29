@@ -57,7 +57,7 @@
             android:launchMode="singleTask"
             android:screenOrientation="portrait"
             android:showWhenLocked="false"
-            android:windowSoftInputMode="stateHidden">
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

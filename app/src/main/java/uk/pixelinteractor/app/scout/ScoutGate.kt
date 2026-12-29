@@ -189,8 +189,9 @@ object ScoutGate {
 
     fun hasQuoteMarker(raw: String): Boolean {
         val lower = raw.lowercase()
-        return openerAt(raw, 0) != null || Regex("""\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)\s+quote\b""").containsMatchIn(lower) ||
-            Regex("""\bquote\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b""").containsMatchIn(lower) ||
+        return openerAt(raw, 0) != null || Regex("""\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)[,.]?\s+(?:quote|quotes|quoted|coat|code|quart)\b""").containsMatchIn(lower) ||
+            Regex("""\bquote\s+(?:number\s+)?(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b""").containsMatchIn(lower) ||
+            Regex("""\bquote\b.+\b(?:unquote|un quote|end of quote)\b""").containsMatchIn(lower) ||
             raw.contains('"') || raw.contains('“')
     }
 
@@ -320,15 +321,24 @@ object ScoutGate {
         "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
         "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10
     )
-    private val closers = listOf("unquote", "un-quote", "un quote", "end quote", "close quote", "quote off", "quotes off")
+    private val closers = listOf(
+        "end of quotation", "end of quote", "close quotes", "close quote", "end quotes", "end quote",
+        "unquotes", "unquoted", "un quote", "un-quote", "unquote", "un coat", "uncoat",
+        "on quote", "and quote", "quote off", "quotes off"
+    )
 
     private fun openerAt(text: String, from: Int): String? {
         val slice = text.substring(from)
         val lower = slice.lowercase()
-        val numbered = Regex("""^(?:(?:the\s+)?)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)\s+quote\b""").find(lower)
+        val numbered = Regex("""^(?:(?:the\s+)?)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)[,.]?\s+(?:quote|quotes|quoted|coat|code|quart)\b""").find(lower)
         if (numbered != null) return slice.substring(0, numbered.range.last + 1)
-        val quoteN = Regex("""^quote\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b""").find(lower)
+        val quoteN = Regex("""^quote\s+(?:number\s+)?(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b""").find(lower)
         if (quoteN != null) return slice.substring(0, quoteN.range.last + 1)
+        if (Regex("""^quote\b""").containsMatchIn(lower) && closerAt(text, from + 5) != null) return slice.substring(0, 5)
+        if (Regex("""^(?:quotes|quoted)\b""").containsMatchIn(lower) && closerAt(text, from) != null) {
+            val word = Regex("""^(?:quotes|quoted)\b""").find(lower)!!.value
+            return slice.substring(0, word.length)
+        }
         return null
     }
 

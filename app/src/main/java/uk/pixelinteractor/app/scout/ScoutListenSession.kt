@@ -30,6 +30,7 @@ class ScoutListenSession(
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private var restartScheduled = false
+    private var lastStartAt = 0L
     private var talkBackPlaying = false
     private var speechBeganDuringTalkBack = false
     private var userSpeaking = false
@@ -44,6 +45,8 @@ class ScoutListenSession(
     private var overlapDetected = false
     private var sessionGeneration = 0
     private var beepQuietUntil = 0L
+    private var useOnDevice = Build.VERSION.SDK_INT >= 31
+    private var recreateCount = 0
 
     private val tick = object : Runnable {
         override fun run() {
@@ -97,20 +100,23 @@ class ScoutListenSession(
                 is ScoutListenMachine.Effect.Speak -> onSpeak(effect.text)
                 is ScoutListenMachine.Effect.Status -> onStatus(effect.text)
                 is ScoutListenMachine.Effect.Later -> {
+                    if (restartScheduled) continue
                     restartScheduled = true
                     val gen = machine.generation
+                    val wait = effect.delayMs.coerceAtLeast(700)
                     main.postDelayed({
                         restartScheduled = false
                         if (gen == machine.generation && machine.canStart(now()) && !listening) startRecognizer()
-                    }, effect.delayMs)
+                    }, wait)
                 }
             }
         }
     }
 
     private fun deliver(text: String) {
-        val command = commandOrTrigger(text) || text.lowercase().contains("search google")
-        val accepted = machine.acceptHeard(text, speechBeganDuringTalkBack, command)
+        val cleaned = LoopClean.clean(text)
+        val command = commandOrTrigger(cleaned) || LoopGate.accepts(cleaned, false, false) || cleaned.lowercase().contains("search google")
+        val accepted = machine.acceptHeard(cleaned, speechBeganDuringTalkBack, command)
         machine.markTurnDone()
         speechBeganDuringTalkBack = false
         if (accepted == null) {
@@ -121,38 +127,79 @@ class ScoutListenSession(
             onStatus("Ignored")
             return
         }
-        if (speechLevels.isNotEmpty()) {
-            // levels already recorded while the user was speaking
-        }
         onSend(accepted)
     }
 
     private fun startRecognizer() {
         if (listening || restartScheduled || !machine.canStart(now())) return
+        if (now() - lastStartAt < 700) {
+            if (!restartScheduled) {
+                restartScheduled = true
+                main.postDelayed({
+                    restartScheduled = false
+                    if (machine.canStart(now()) && !listening) startRecognizer()
+                }, 700)
+            }
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) return
-        destroy()
         sessionGeneration = machine.generation
+        ensureRecognizer()
         samples.clear()
         speechBeganDuringTalkBack = false
         userSpeaking = false
-        val gen = sessionGeneration
-        recognizer = SpeechRecognizer.createSpeechRecognizer(app).also {
-            it.setRecognitionListener(SessionListener(gen))
-        }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-        }
+        val intent = speechIntent()
         try {
             recognizer?.startListening(intent)
             listening = true
+            lastStartAt = now()
         } catch (_: Exception) {
             destroy()
             dispatch(machine.onError(true, "Speech recognition had a client error.", now(), machine.generation))
+        }
+    }
+
+    private fun ensureRecognizer() {
+        if (recognizer != null) {
+            recognizer?.setRecognitionListener(SessionListener(machine.generation))
+            return
+        }
+        recognizer = createRecognizer().also {
+            it.setRecognitionListener(SessionListener(machine.generation))
+        }
+    }
+
+    private fun createRecognizer(): SpeechRecognizer {
+        if (useOnDevice && Build.VERSION.SDK_INT >= 31) {
+            try {
+                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
+                    return SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
+                }
+            } catch (_: Exception) {
+                useOnDevice = false
+            }
+        }
+        return SpeechRecognizer.createSpeechRecognizer(app)
+    }
+
+    private fun speechIntent(): Intent {
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            if (Build.VERSION.SDK_INT >= 33) {
+                putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_BIASING_STRINGS,
+                    arrayListOf(
+                        "quote", "unquote", "first quote", "second quote", "third quote",
+                        "Mojeek", "OpenAlex", "open alex", "Brave", "Bing", "DuckDuckGo", "Watson",
+                        "search", "curator", "news", "entertainment"
+                    )
+                )
+            }
         }
     }
 
@@ -172,6 +219,7 @@ class ScoutListenSession(
         } catch (_: Exception) {
         }
         recognizer = null
+        recreateCount += 1
     }
 
     private fun onTalkBackChanged(active: Boolean) {
@@ -251,20 +299,40 @@ class ScoutListenSession(
         override fun onError(error: Int) {
             if (!live()) return
             listening = false
+            if (useOnDevice && SpeechErrors.shouldFallbackFromOnDevice(error)) {
+                useOnDevice = false
+                destroy()
+            }
             val silence = SpeechErrors.isSilence(error)
-            dispatch(machine.onError(!silence, "Speech recognition hit a ${SpeechErrors.humanName(error)}.", now(), machine.generation))
+            val recoverable = error == SpeechRecognizer.ERROR_CLIENT ||
+                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+                error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS
+            dispatch(
+                machine.onError(
+                    hard = !silence,
+                    reason = "Speech recognition hit a ${SpeechErrors.humanName(error)}.",
+                    now = now(),
+                    gen = machine.generation
+                )
+            )
+            if (recoverable) {
+                // Stay silent; the machine backs off and restarts.
+            }
         }
 
         override fun onResults(results: Bundle?) {
             if (!live()) return
             listening = false
-            val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val options = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            val heard = LoopClean.pickAlternative(options)
             dispatch(machine.onFinal(heard, now(), machine.generation))
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
             if (!live() || now() < beepQuietUntil) return
-            val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val options = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            val heard = LoopClean.pickAlternative(options)
             dispatch(machine.onPartial(heard, now(), machine.generation))
         }
 
