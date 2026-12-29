@@ -10,6 +10,7 @@ import java.util.UUID
 class WatsonStore(context: Context) {
     private val file = File(context.filesDir, "watson-store.json")
     private val keyFile = File(context.filesDir, "watson-grok-key.txt")
+    private val openAlexFile = File(context.filesDir, "watson-openalex-key.txt")
     private val lock = Any()
 
     fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(Date())
@@ -42,6 +43,19 @@ class WatsonStore(context: Context) {
     }
 
     fun hasGrokKey(): Boolean = grokKey().isNotBlank()
+
+    fun openAlexKey(): String = synchronized(lock) {
+        if (!openAlexFile.exists()) "" else openAlexFile.readText().trim()
+    }
+
+    fun setOpenAlexKey(value: String) = synchronized(lock) {
+        val trimmed = value.trim()
+        if (trimmed.isBlank()) {
+            if (openAlexFile.exists()) openAlexFile.delete()
+        } else {
+            openAlexFile.writeText(trimmed)
+        }
+    }
 
     fun saveItem(kind: String, title: String, url: String, text: String, category: String, notes: String = ""): SavedItem {
         val item = SavedItem(newId(), kind, title, url, text, category.ifBlank { "general" }, notes)

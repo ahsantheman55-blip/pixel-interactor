@@ -16,19 +16,6 @@
         android:textSize="28sp"
         android:textStyle="bold" />
 
-    <uk.pixelinteractor.app.speech.HoldToTalkButton
-        android:id="@+id/listenButton"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="12dp"
-        android:layout_weight="0.35"
-        android:contentDescription="Talk to Watson. Double tap, then speak. Double tap again or pause three seconds to send."
-        android:importantForAccessibility="yes"
-        android:minHeight="120dp"
-        android:text="Talk to Watson"
-        android:textSize="32sp"
-        android:textStyle="bold" />
-
     <TextView
         android:id="@+id/status"
         android:layout_width="match_parent"
@@ -41,16 +28,6 @@
         android:text="@string/status_ready"
         android:textColor="#FFF4F1E8"
         android:textSize="20sp" />
-
-    <Button
-        android:id="@+id/googleVoiceSheet"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:contentDescription="Use Google voice sheet"
-        android:minHeight="56dp"
-        android:text="Use Google voice sheet"
-        android:textSize="18sp" />
 
     <EditText
         android:id="@+id/typedCommand"
@@ -121,7 +98,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="Hold to talk, then speak. No wake word. Say go to sleep when you want the screen to rest. This is not a screen reader."
+                android:text="Watson listens while this screen is open. Say go to sleep when you want it to wait. Say new search to start again. This is not a screen reader."
                 android:textColor="#FFD5D0C4"
                 android:textSize="18sp" />
 
@@ -146,6 +123,39 @@
                 android:minHeight="56dp"
                 android:textColor="#FFF4F1E8"
                 android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/openAlexKeyLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="OpenAlex API key, optional"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/openAlexKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="OpenAlex API key"
+                android:hint="Paste an OpenAlex API key"
+                android:importantForAccessibility="yes"
+                android:inputType="textPassword"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/saveOpenAlexKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Save OpenAlex key"
+                android:minHeight="56dp"
+                android:text="Save OpenAlex key"
                 android:textSize="18sp" />
 
             <Button

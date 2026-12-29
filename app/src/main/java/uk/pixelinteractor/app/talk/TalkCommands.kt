@@ -11,7 +11,7 @@ object TalkCommands {
         PAGE_VOLUME_UP, PAGE_VOLUME_DOWN, PAGE_VOLUME_SET, PLAY, PAUSE,
         VOLUME_UP, VOLUME_DOWN, SET_VOLUME, MUTE,
         SAVE_THIS, SAVE_PAGE, REMEMBER, READ_NOTES, DELETE_NOTE,
-        PICK, STOP, HELP, RESEARCH
+        PICK, STOP, HELP, RESEARCH, MORE_RESULTS, NEW_SEARCH, SCOUT_TROUBLE
     }
 
     data class Command(
@@ -50,6 +50,9 @@ object TalkCommands {
             "mute" -> return Command(Kind.MUTE)
             "stop" -> return Command(Kind.STOP)
             "help", "what can i say" -> return Command(Kind.HELP)
+            "more results", "hear more" -> return Command(Kind.MORE_RESULTS)
+            "new search" -> return Command(Kind.NEW_SEARCH)
+            "things are going wrong", "that's not right", "thats not right" -> return Command(Kind.SCOUT_TROUBLE)
             "save this", "save that", "save it" -> return Command(Kind.SAVE_THIS)
             "save this page", "save page", "save the page" -> return Command(Kind.SAVE_PAGE)
             "read my notes", "read my saved notes", "my notes", "notes", "read notes" -> return Command(Kind.READ_NOTES)
@@ -130,6 +133,23 @@ object TalkCommands {
             text = withoutStop.dropLast(7).trim()
         }
         return text.trim()
+    }
+
+    fun scoutFallback(raw: String, pageOpen: Boolean, listOpen: Boolean): String? {
+        val command = parse(raw)
+        if (command.kind == Kind.PICK && !listOpen) return stripLeadIns(raw).ifBlank { raw.trim() }
+        if (pageOpen) return null
+        val pageAction = command.kind in setOf(
+            Kind.CLICK, Kind.TYPE, Kind.TYPE_INTO, Kind.CHOOSE, Kind.SELECT_FROM, Kind.SET_SLIDER,
+            Kind.TICK, Kind.UNTICK, Kind.CLEAR, Kind.PAGE_SEARCH, Kind.INCREASE, Kind.DECREASE
+        )
+        if (!pageAction) return null
+        val cleaned = stripLeadIns(raw).ifBlank { raw.trim() }
+        if (command.kind == Kind.PAGE_SEARCH) return command.argument.ifBlank { cleaned }
+        if (command.kind == Kind.TICK && cleaned.lowercase().startsWith("check ")) {
+            return cleaned.substring(6).trim().ifBlank { cleaned }
+        }
+        return cleaned
     }
 
     fun cleanTarget(raw: String): String {

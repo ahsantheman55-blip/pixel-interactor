@@ -18,7 +18,9 @@ class TalkController(
     private val rules: RuleBook,
     private val speak: (String) -> Unit,
     private val stopSpeech: () -> Unit,
-    private val background: ((() -> Unit) -> Unit)
+    private val background: ((() -> Unit) -> Unit),
+    private val openAlexKey: () -> String = { "" },
+    private val onBusy: (Boolean) -> Unit = {}
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var results: List<ResearchSearch.Hit> = emptyList()
@@ -42,6 +44,12 @@ class TalkController(
     private var pendingType = ""
     private var lastSpokenUrl = ""
     private var lastClear = false
+    private var scoutHits: List<ResearchSearch.Hit> = emptyList()
+    private var scoutOffset = 0
+    private var lastScoutQuery = ""
+    private var lastScoutEngine = ""
+    private var expectedUntil = 0L
+    var statusOnly: ((String) -> Unit)? = null
 
     fun onExternal(url: String) {
         speak("That link is not a web page. I did not open $url.")
@@ -73,21 +81,44 @@ class TalkController(
         speak(landedSpeech())
     }
 
-    fun hear(raw: String) {
+    fun hear(raw: String, spoken: Boolean = false) {
         val text = raw.trim()
         if (text.isBlank()) {
-            speak("I did not hear anything. Talk to Watson and try again.")
+            if (!spoken) speak("I did not hear anything. Talk to Watson and try again.")
             return
         }
         cancelSerp()
+        val fallback = TalkCommands.scoutFallback(text, driver.pageOpen, listMode.isNotBlank())
+        if (fallback != null) {
+            scout(fallback)
+            return
+        }
         val command = TalkCommands.parse(text)
         if (command.kind != TalkCommands.Kind.PICK) lastClear = false
+        if (command.kind == TalkCommands.Kind.RESEARCH) {
+            val expected = System.currentTimeMillis() < expectedUntil
+            if (spoken && !uk.pixelinteractor.app.scout.ScoutGate.acceptsSpoken(text, expected)) {
+                statusOnly?.invoke("Ignored")
+                return
+            }
+            scout(command.argument.ifBlank { text })
+            return
+        }
         when (command.kind) {
             TalkCommands.Kind.STOP -> {
                 stopSpeech()
                 speak("Stopped.")
             }
             TalkCommands.Kind.HELP -> speak(helpText())
+            TalkCommands.Kind.MORE_RESULTS -> moreResults()
+            TalkCommands.Kind.NEW_SEARCH -> {
+                expectedUntil = System.currentTimeMillis() + 20000
+                speak("Go ahead.")
+            }
+            TalkCommands.Kind.SCOUT_TROUBLE -> speak(
+                if (lastScoutQuery.isBlank()) "No scout search is open. Say search Google and the topic to try the web."
+                else "The last scout query was $lastScoutQuery on $lastScoutEngine. Say search Google and the topic to try the web."
+            )
             TalkCommands.Kind.GO_TO -> goTo(command.argument)
             TalkCommands.Kind.WEB_SEARCH -> research(command.argument, webOnly = true)
             TalkCommands.Kind.BACK -> if (driver.back()) speak("Going back.") else speak("There is no previous page.")
@@ -137,8 +168,70 @@ class TalkController(
             TalkCommands.Kind.READ_NOTES -> speak(notes.readAloud())
             TalkCommands.Kind.DELETE_NOTE -> speak(if (notes.deleteLast()) "Deleted the last note." else "There is no note to delete.")
             TalkCommands.Kind.PICK -> pick(command.number)
-            TalkCommands.Kind.RESEARCH -> research(command.argument.ifBlank { text }, webOnly = false)
+            TalkCommands.Kind.RESEARCH -> scout(command.argument.ifBlank { text })
+            TalkCommands.Kind.MORE_RESULTS, TalkCommands.Kind.NEW_SEARCH, TalkCommands.Kind.SCOUT_TROUBLE -> {}
         }
+    }
+
+    fun expectReply() {
+        expectedUntil = System.currentTimeMillis() + 20000
+    }
+
+    private fun scout(raw: String) {
+        val filters = CurationEngine.parse(raw)
+        val phrase = if (filters.parseError == "A filter trigger had no words after it.") raw else raw
+        val usable = if (filters.parseError.isNotBlank() && filters.parseError != "A filter trigger had no words after it.") {
+            speak(filters.parseError)
+            return
+        } else if (filters.parseError.isNotBlank()) CurationEngine.Filters(phrase) else filters
+        val built = uk.pixelinteractor.app.scout.ScoutGate.buildQuery(usable.query.ifBlank { phrase })
+        val query = built.searchText().ifBlank { phrase }
+        lastScoutQuery = query
+        speak("Searching for $query.")
+        onBusy(true)
+        background {
+            try {
+                val report = uk.pixelinteractor.app.scout.ScoutSearch.run(usable.query.ifBlank { phrase }, usable, openAlexKey(), rules)
+                main.post {
+                    onBusy(false)
+                    lastScoutEngine = report.engine
+                    lastScoutQuery = report.query
+                    if (report.hits.isEmpty()) {
+                        startSerp(report.query, usable, webOnly = true, goTo = false)
+                        return@post
+                    }
+                    scoutHits = report.hits
+                    scoutOffset = 0
+                    showScoutPage()
+                }
+            } catch (e: Exception) {
+                main.post {
+                    onBusy(false)
+                    speak("The scout search failed. ${e.message ?: "No details."}")
+                }
+            }
+        }
+    }
+
+    private fun showScoutPage() {
+        val slice = scoutHits.drop(scoutOffset).take(5)
+        if (slice.isEmpty()) {
+            speak("That is the end of the results.")
+            return
+        }
+        results = slice
+        listMode = "results"
+        val spoken = slice.mapIndexed { i, hit -> "${scoutOffset + i + 1}. ${hit.title}, ${hit.source}" }.joinToString(". ")
+        scoutOffset += slice.size
+        speak(spoken + " Say a number to open it.")
+    }
+
+    private fun moreResults() {
+        if (scoutHits.isEmpty()) {
+            speak("There are no more results.")
+            return
+        }
+        showScoutPage()
     }
 
     private fun needPage(): Boolean {
@@ -317,7 +410,7 @@ class TalkController(
 
     private fun advanceSerp(reason: String) {
         if (pendingSerpQuery.isBlank()) return
-        if (serpStage >= 2) {
+        if (serpStage >= 4) {
             val leftover = results
             val query = pendingSerpQuery
             val goTo = pendingGoTo
@@ -330,7 +423,7 @@ class TalkController(
                 listMode = "results"
                 speak("Web results were unavailable. " + spokenResults(results) + " Say a number to open it.")
             } else {
-                speak("I loaded the search pages for $query but could not read results from them.")
+                speak("I tried Google, Brave, Mojeek, Bing and DuckDuckGo for $query and they returned no results.")
             }
             return
         }
@@ -338,7 +431,12 @@ class TalkController(
         serpConsentClicks = 0
         serpGeneration += 1
         val query = pendingSerpQuery
-        val next = if (serpStage == 1) ResearchSearch.bingUrl(query) else ResearchSearch.duckUrl(query)
+        val next = when (serpStage) {
+            1 -> ResearchSearch.braveUrl(query)
+            2 -> ResearchSearch.mojeekUrl(query)
+            3 -> ResearchSearch.bingUrl(query)
+            else -> ResearchSearch.duckUrl(query)
+        }
         driver.open(next)
         armSerpTimeout(serpGeneration)
     }
@@ -367,7 +465,7 @@ class TalkController(
         val index = number - 1
         when (listMode) {
             "results" -> {
-                val hit = results.getOrNull(index)
+                val hit = if (scoutHits.isNotEmpty()) scoutHits.getOrNull(index) else results.getOrNull(index)
                 if (hit == null) speak("There is no result $number.")
                 else {
                     speak("Opening ${hit.title}.")
@@ -595,7 +693,9 @@ class TalkController(
         val host = hostOf(url)
         return when (serpStage) {
             0 -> host.contains("google.")
-            1 -> host.contains("bing.")
+            1 -> host.contains("brave.")
+            2 -> host.contains("mojeek.")
+            3 -> host.contains("bing.")
             else -> host.contains("duckduckgo.")
         }
     }
@@ -655,7 +755,7 @@ class TalkController(
     }
 
     private fun helpText(): String {
-        return "You can say go to a site, search the web, links, click a name, type into a box, tick, submit, next, go back, headings, volume up, save this, or read my notes."
+        return "You can say go to a site, search the web, new search, more results, links, click a name, type into a box, tick, submit, next, go back, headings, volume up, save this, or read my notes."
     }
 
     private fun hostOf(url: String): String {

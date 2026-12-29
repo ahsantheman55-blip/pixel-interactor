@@ -24,23 +24,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var shortlistBox: LinearLayout
     private lateinit var shortlistHeading: TextView
     private lateinit var grokKey: EditText
-    private var greeted = false
     private var aiPane: AiWebPane? = null
-    private var holdSession: uk.pixelinteractor.app.speech.HoldToTalkSession? = null
-    private var holdListening = false
+    private var scoutListen: uk.pixelinteractor.app.scout.ScoutListenSession? = null
     private var talk: uk.pixelinteractor.app.talk.TalkController? = null
     private var pageDriver: uk.pixelinteractor.app.talk.PageDriver? = null
-    private val voiceSheet = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        when {
-            result.resultCode == RESULT_CANCELED -> speakListenFailure("cancelled")
-            result.resultCode != RESULT_OK -> speakListenFailure("server")
-            else -> {
-                val heard = uk.pixelinteractor.app.speech.VoiceSheet.firstResult(result.data)
-                if (heard.isBlank()) speakListenFailure("no-match")
-                else talk?.hear(heard)
-            }
-        }
-    }
+    private var lastSpeaking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,14 +39,18 @@ class MainActivity : AppCompatActivity() {
         grokKey = findViewById(R.id.grokKey)
         WatsonSession.ensure(this)
         bindTalk()
-        bindHoldToTalk()
-        findViewById<Button>(R.id.googleVoiceSheet).setOnClickListener { startGoogleVoiceSheet() }
+        bindScoutListen()
         findViewById<Button>(R.id.runCommand).setOnClickListener {
             val typed = findViewById<EditText>(R.id.typedCommand).text?.toString().orEmpty()
-            talk?.hear(typed)
+            talk?.hear(typed, spoken = false)
+        }
+        findViewById<Button>(R.id.saveOpenAlexKey).setOnClickListener {
+            WatsonSession.store.setOpenAlexKey(findViewById<EditText>(R.id.openAlexKey).text?.toString().orEmpty())
+            findViewById<EditText>(R.id.openAlexKey).setText("")
+            setStatus("OpenAlex key saved on this phone.")
         }
         WatsonSession.requestListenPermission = { runOnUiThread { requestMicThenListen() } }
-        WatsonSession.launchVoiceSheet = { runOnUiThread { openVoiceSheet() } }
+        WatsonSession.launchVoiceSheet = { }
         WatsonSession.statusSink = { text -> runOnUiThread { setStatus(text) } }
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
         val launchedFrom = callingPackage
@@ -121,12 +113,8 @@ class MainActivity : AppCompatActivity() {
         WatsonSession.shortlistSink = { items, visible -> runOnUiThread { renderShortlist(items, visible) } }
         if (hasMic()) {
             applyAwake(true)
-            if (!greeted && hasMic()) {
-                greeted = true
-                val ready = "Watson is ready. Talk to Watson, then speak."
-                setStatus(ready)
-                WatsonSession.tts.speak(ready)
-            }
+            setStatus("Watson is listening.")
+            scoutListen?.start()
             WatsonAccessibilityService.instance?.onEditableFocused = null
         }
     }
@@ -134,13 +122,12 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         WatsonSession.watsonInForeground = false
-        holdListening = false
-        holdSession?.pause()
+        scoutListen?.pause()
     }
 
     override fun onDestroy() {
-        holdSession?.destroy()
-        holdSession = null
+        scoutListen?.pause()
+        scoutListen = null
         WatsonSession.statusSink = null
         WatsonSession.shortlistSink = null
         super.onDestroy()
@@ -260,101 +247,66 @@ class MainActivity : AppCompatActivity() {
                 WatsonSession.speak(this, text)
             },
             stopSpeech = { WatsonSession.tts.stop() },
-            background = { block -> Thread(block).start() }
+            background = { block -> Thread(block).start() },
+            openAlexKey = { WatsonSession.store.openAlexKey() },
+            onBusy = { busy -> runOnUiThread { scoutListen?.pending(busy) } }
         )
+        controller.statusOnly = { text -> runOnUiThread { setStatus(text) } }
         talk = controller
     }
 
-    private fun bindHoldToTalk() {
-        val button = findViewById<uk.pixelinteractor.app.speech.HoldToTalkButton>(R.id.listenButton)
-        holdSession = uk.pixelinteractor.app.speech.HoldToTalkSession(this) { effect ->
-            runOnUiThread { handleHoldEffect(effect) }
-        }
-        button.onHoldStart = { beginHold(toggle = false) }
-        button.onHoldEnd = { endHold() }
-        button.onToggle = { toggleHold() }
+    private fun bindScoutListen() {
+        scoutListen = uk.pixelinteractor.app.scout.ScoutListenSession(
+            context = this,
+            onSend = { heard -> runOnUiThread { handleHeard(heard) } },
+            onSpeak = { text -> runOnUiThread { WatsonSession.speak(this, text) } },
+            onStatus = { text -> runOnUiThread { setStatus(text) } },
+            onHaptic = { if (WatsonSession.ready) WatsonSession.haptics.listenStart() },
+            lastSpoken = { if (WatsonSession.ready) WatsonSession.tts.lastSpoken else "" },
+            commandOrTrigger = { text ->
+                val command = uk.pixelinteractor.app.talk.TalkCommands.parse(text)
+                command.kind != uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH ||
+                    uk.pixelinteractor.app.scout.ScoutGate.acceptsSpoken(text, false)
+            }
+        )
+        status.post(object : Runnable {
+            override fun run() {
+                val speaking = WatsonSession.ready && WatsonSession.tts.speaking
+                if (speaking != lastSpeaking) {
+                    lastSpeaking = speaking
+                    scoutListen?.speaking(speaking)
+                }
+                status.postDelayed(this, 200)
+            }
+        })
     }
 
-    private fun beginHold(toggle: Boolean) {
-        if (WatsonSession.ready) WatsonSession.tts.stop()
-        if (!hasMic()) {
-            speakListenFailure("permission")
-            requestMicThenListen()
+    private fun handleHeard(raw: String) {
+        val sleep = uk.pixelinteractor.app.scout.ScoutListenMachine.sleepPhrase(raw)
+        if (sleep) {
+            scoutListen?.machine()?.sleep(System.currentTimeMillis())
+            WatsonSession.speak(this, "Going to sleep. Say wake up Dr Watson when you want me.")
             return
         }
-        holdListening = true
-        setStatus("Listening")
-        applyAwake(true)
-        if (WatsonSession.ready) WatsonSession.navigator.wakeForListen()
-        if (toggle) holdSession?.toggle() else holdSession?.press()
-    }
-
-    private fun endHold() {
-        if (!holdListening) return
-        holdSession?.release()
-    }
-
-    private fun toggleHold() {
-        if (!hasMic()) {
-            speakListenFailure("permission")
-            requestMicThenListen()
+        if (scoutListen?.machine()?.sleeping == true) {
+            val (woke, rest) = uk.pixelinteractor.app.scout.ScoutListenMachine.wakePhrase(raw)
+            if (!woke) {
+                setStatus("Ignored")
+                return
+            }
+            scoutListen?.machine()?.wake()
+            WatsonSession.speak(this, "I'm awake.")
+            talk?.expectReply()
+            if (rest.isNotBlank()) talk?.hear(rest, spoken = true)
             return
         }
-        if (!holdListening) {
-            beginHold(toggle = true)
-        } else {
-            holdSession?.toggle()
-        }
-    }
-
-    private fun handleHoldEffect(effect: uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect) {
-        when (effect) {
-            uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.ReadyCue -> {
-                if (WatsonSession.ready) WatsonSession.haptics.holdReady()
-                uk.pixelinteractor.app.speech.Chime.ready()
-            }
-            uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.ReleaseCue -> {
-                if (WatsonSession.ready) WatsonSession.haptics.holdRelease()
-            }
-            is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send -> {
-                holdListening = false
-                setStatus("Heard")
-                talk?.hear(effect.text)
-            }
-            is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Speak -> {
-                holdListening = false
-                setStatus(effect.message)
-                WatsonSession.speak(this, effect.message)
-            }
-            uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Cancel -> {
-                holdListening = false
-            }
-            else -> {}
-        }
-    }
-
-    private fun startGoogleVoiceSheet() {
-        if (WatsonSession.ready) WatsonSession.tts.stop()
-        if (!hasMic()) {
-            speakListenFailure("permission")
-            requestMicThenListen()
+        val (greeted, rest) = uk.pixelinteractor.app.scout.ScoutListenMachine.greeting(raw)
+        if (greeted && rest.isBlank()) {
+            WatsonSession.speak(this, "Hello. Go ahead.")
+            talk?.expectReply()
             return
         }
-        setStatus("Listening")
-        applyAwake(true)
-        openVoiceSheet()
-    }
-
-    private fun openVoiceSheet() {
-        if (!uk.pixelinteractor.app.speech.VoiceSheet.available(packageManager)) {
-            speakListenFailure("no-recognizer")
-            return
-        }
-        try {
-            voiceSheet.launch(uk.pixelinteractor.app.speech.VoiceSheet.intent())
-        } catch (_: Exception) {
-            speakListenFailure("no-recognizer")
-        }
+        talk?.hear(if (greeted) rest else raw, spoken = true)
     }
 
     private fun speakListenFailure(reason: String) {
@@ -385,12 +337,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (hasMic() && WatsonSession.navigator.awake) {
+        if (hasMic()) {
             applyAwake(true)
-            greeted = true
-            WatsonSession.tts.speak("Watson is ready. Talk to Watson, then speak.")
+            setStatus("Watson is listening.")
+            scoutListen?.start()
         } else {
-            speakListenFailure("permission")
+            setStatus("Microphone permission is needed.")
         }
     }
 }

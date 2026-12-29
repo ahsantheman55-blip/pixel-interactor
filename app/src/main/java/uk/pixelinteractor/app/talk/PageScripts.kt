@@ -310,7 +310,7 @@ $MATCHER
     href=decode(href||'');
     title=(title||'').trim();
     if(title.length<4 || !/^https?:/.test(href)) return;
-    if(/google\.|bing\.|duckduckgo\.|webcache|accounts\.google|consent\./.test(href)) return;
+    if(/google\.|bing\.|duckduckgo\.|brave\.com|mojeek\.com|webcache|accounts\.google|consent\./.test(href)) return;
     if(seen[href]) return;
     seen[href]=true;
     hits.push({title:title.slice(0,120), url:href});

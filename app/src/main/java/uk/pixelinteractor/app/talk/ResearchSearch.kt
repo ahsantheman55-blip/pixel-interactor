@@ -51,6 +51,12 @@ object ResearchSearch {
     fun duckUrl(query: String): String =
         "https://html.duckduckgo.com/html/?q=${enc(query)}"
 
+    fun braveUrl(query: String): String =
+        uk.pixelinteractor.app.scout.ScoutSearch.braveUrl(query)
+
+    fun mojeekUrl(query: String): String =
+        uk.pixelinteractor.app.scout.ScoutSearch.mojeekUrl(query)
+
     fun decodeUrl(href: String): String {
         return try {
             val uri = java.net.URI(href)
