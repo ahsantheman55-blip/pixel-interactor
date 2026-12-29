@@ -316,8 +316,10 @@ class MainActivity : AppCompatActivity() {
             keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
             keyCode == android.view.KeyEvent.KEYCODE_MEDIA_STOP
         ) {
-            talk?.interruptReading()
-            return true
+            if (WatsonSession.ready && WatsonSession.tts.speaking) {
+                talk?.interruptReading()
+                return true
+            }
         }
         return super.onKeyDown(keyCode, event)
     }

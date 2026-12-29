@@ -66,10 +66,12 @@ class DayResearch(private val dir: File) {
                 groups.getOrPut(topic) { mutableListOf() }.add(block)
             }
         }
+        val loggedNotes = groups.values.flatten().filter { it.startsWith("note:") }.toSet()
         notes.all().forEach { note ->
+            val block = "note: ${note.body}\nSource: ${note.url}"
+            if (block in loggedNotes || groups.values.flatten().any { it.contains(note.body) && it.startsWith("note:") }) return@forEach
             notesCount += 1
-            groups.getOrPut(note.title.ifBlank { "saved" }) { mutableListOf() }
-                .add("note: ${note.body}\nSource: ${note.url}")
+            groups.getOrPut(note.title.ifBlank { "saved" }) { mutableListOf() }.add(block)
         }
         val text = buildString {
             appendLine("Watson research for $day")

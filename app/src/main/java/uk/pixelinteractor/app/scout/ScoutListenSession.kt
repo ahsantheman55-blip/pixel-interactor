@@ -28,7 +28,10 @@ class ScoutListenSession(
     private val main = Handler(Looper.getMainLooper())
     private val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var recognizer: SpeechRecognizer? = null
-    private var listening = false
+    private val book = ListenSessionBook()
+    private var listening: Boolean
+        get() = book.listening
+        set(value) { if (!value) book.markStopped() }
     private var restartScheduled = false
     private var lastStartAt = 0L
     private var talkBackPlaying = false
@@ -43,7 +46,6 @@ class ScoutListenSession(
     private var periodOverlaps = 0
     private var periodBeginnings = 0
     private var overlapDetected = false
-    private var sessionGeneration = 0
     private var beepQuietUntil = 0L
     private var useOnDevice = Build.VERSION.SDK_INT >= 31
     private var recreateCount = 0
@@ -51,6 +53,7 @@ class ScoutListenSession(
     private val tick = object : Runnable {
         override fun run() {
             dispatch(machine.onTick(now()))
+            recoverStaleListener()
             if (machine.shouldListen(now()) && !listening && !restartScheduled) startRecognizer()
             main.postDelayed(this, 200)
         }
@@ -136,7 +139,17 @@ class ScoutListenSession(
         onSend(accepted)
     }
 
+    private fun recoverStaleListener() {
+        if (!book.resetIfStale(machine.generation)) return
+        try {
+            recognizer?.cancel()
+        } catch (_: Exception) {
+        }
+        if (machine.shouldListen(now()) && !restartScheduled) startRecognizer()
+    }
+
     private fun startRecognizer() {
+        recoverStaleListener()
         if (listening || restartScheduled || !machine.canStart(now())) return
         if (now() - lastStartAt < 700) {
             if (!restartScheduled) {
@@ -149,7 +162,6 @@ class ScoutListenSession(
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) return
-        sessionGeneration = machine.generation
         ensureRecognizer()
         samples.clear()
         speechBeganDuringTalkBack = false
@@ -157,7 +169,7 @@ class ScoutListenSession(
         val intent = speechIntent()
         try {
             recognizer?.startListening(intent)
-            listening = true
+            book.markStarted(machine.generation)
             lastStartAt = now()
         } catch (_: Exception) {
             destroy()
@@ -217,7 +229,7 @@ class ScoutListenSession(
     }
 
     private fun cancelRecognizer() {
-        listening = false
+        book.markStopped()
         try {
             recognizer?.cancel()
         } catch (_: Exception) {
@@ -225,7 +237,7 @@ class ScoutListenSession(
     }
 
     private fun destroy() {
-        listening = false
+        book.markStopped()
         try {
             recognizer?.cancel()
             recognizer?.destroy()
@@ -276,7 +288,7 @@ class ScoutListenSession(
     private fun now() = System.currentTimeMillis()
 
     private inner class SessionListener(private val gen: Int) : RecognitionListener {
-        private fun live() = gen == sessionGeneration && gen == machine.generation
+        private fun live() = book.isLive(gen, machine.generation)
 
         override fun onReadyForSpeech(params: Bundle?) {
             if (!live()) return
@@ -311,7 +323,7 @@ class ScoutListenSession(
 
         override fun onError(error: Int) {
             if (!live()) return
-            listening = false
+            book.markStopped()
             if (useOnDevice && SpeechErrors.shouldFallbackFromOnDevice(error)) {
                 useOnDevice = false
                 destroy()
@@ -336,7 +348,7 @@ class ScoutListenSession(
 
         override fun onResults(results: Bundle?) {
             if (!live()) return
-            listening = false
+            book.markStopped()
             val options = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
             val heard = LoopClean.pickAlternative(options)
             dispatch(machine.onFinal(heard, now(), machine.generation))

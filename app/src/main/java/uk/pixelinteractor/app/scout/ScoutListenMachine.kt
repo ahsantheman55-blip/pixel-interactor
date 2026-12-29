@@ -101,14 +101,15 @@ class ScoutListenMachine(
             clearQuoteWait()
             generation += 1
             interruptListen = true
-            val effects = mutableListOf<Effect>()
+            val effects = mutableListOf<Effect>(Effect.Cancel)
             if (dictating && pendingText.isNotBlank()) effects += Effect.Send(pendingText)
             effects += Effect.Start
             return effects
         }
         interruptListen = false
         speechEndedAt = now
-        return listOf(Effect.Later(resumeMs))
+        generation += 1
+        return listOf(Effect.Cancel, Effect.Later(resumeMs))
     }
 
     fun onPending(active: Boolean, now: Long): List<Effect> {
