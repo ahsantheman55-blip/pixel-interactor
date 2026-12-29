@@ -29,6 +29,10 @@ class Haptics(context: Context) {
     fun answerReady() = waveform(longArrayOf(0, 50, 60, 50))
     fun backInWatson() = pulse(120, 40)
 
+    fun unsure() = pulse(12, 40)
+
+    fun progress() = pulse(18, 50)
+
     fun control(kind: String, confident: Boolean = true) {
         if (!confident) {
             pulse(12, 40)

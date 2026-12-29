@@ -29,8 +29,15 @@ object PhoneControl {
     fun confirmSame(listing: ControlBook.Listing, current: List<ControlBook.Entry>, command: String, cursor: Int = 0): Tap {
         val first = tapTarget(listing, command, cursor)
         val held = first.entry ?: return first
+        if (held.gone) {
+            return Tap(null, held.number, true, "Control ${held.number}, ${held.name}, is gone. I will not tap something else.")
+        }
+        if (!held.enabled) {
+            return Tap(null, held.number, true, "${held.name} is disabled.")
+        }
         val found = ControlBook.refind(held, current)
             ?: return Tap(null, held.number, true, "I cannot find control ${held.number}, ${held.name}, any more. I will not tap something else.")
+        if (!found.enabled) return Tap(null, held.number, true, "${held.name} is disabled.")
         return Tap(found, held.number, false)
     }
 }

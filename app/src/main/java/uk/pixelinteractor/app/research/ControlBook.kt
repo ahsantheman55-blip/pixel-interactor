@@ -17,7 +17,9 @@ object ControlBook {
         val action: String = "",
         val used: Boolean = false,
         val relevant: Boolean = true,
-        val headingLevel: Int = 0
+        val headingLevel: Int = 0,
+        val enabled: Boolean = true,
+        val gone: Boolean = false
     )
 
     data class Listing(
@@ -59,7 +61,9 @@ object ControlBook {
             if (listing.verbose) verboseLine(entry, listing.screenWidth, listing.screenHeight)
             else {
                 val dest = if (entry.destination.isNotBlank()) ", ${entry.destination}" else ""
-                "${entry.number}. ${entry.name}, ${entry.kind}$dest"
+                val disabled = if (!entry.enabled) ", disabled" else ""
+                val missing = if (entry.gone) ", gone" else ""
+                "${entry.number}. ${entry.name}, ${entry.kind}$dest$disabled$missing"
             }
         }
     }
@@ -69,7 +73,9 @@ object ControlBook {
         val state = if (entry.state.isBlank()) "" else ", ${entry.state}"
         val does = if (entry.action.isBlank()) "" else ". ${entry.action}"
         val dest = if (entry.destination.isBlank()) "" else ", ${entry.destination}"
-        return "${entry.number}. ${plainName(entry.name)}, ${entry.kind}$state, $place$dest$does"
+        val disabled = if (!entry.enabled) ", disabled" else ""
+        val missing = if (entry.gone) ", gone" else ""
+        return "${entry.number}. ${plainName(entry.name)}, ${entry.kind}$state$disabled$missing, $place$dest$does"
     }
 
     fun plainName(raw: String): String {
@@ -93,6 +99,22 @@ object ControlBook {
         PlaylistNumber(token)?.let { return byNumber(listing, it) }
         return byName(listing, token)
     }
+
+    fun keepNumbers(held: List<Entry>, current: List<Entry>): List<Entry> =
+        held.map { item ->
+            val found = refind(item, current)
+            if (found == null) item.copy(gone = true)
+            else item.copy(
+                gone = false,
+                enabled = found.enabled,
+                left = found.left,
+                top = found.top,
+                right = found.right,
+                bottom = found.bottom,
+                key = found.key,
+                label = found.label
+            )
+        }
 
     fun refind(held: Entry, current: List<Entry>): Entry? {
         current.firstOrNull { it.key == held.key }?.let { return it }

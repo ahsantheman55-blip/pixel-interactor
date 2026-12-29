@@ -116,6 +116,34 @@ class MainActivity : AppCompatActivity() {
         }
         tryRaiseSpeech()
         scheduleStayNudge()
+        uk.pixelinteractor.app.talk.WatsonLog.attach(this)
+        try {
+            uk.pixelinteractor.app.talk.CommandVocab.load(assets.open("watson-1.0-thesaurus.txt").bufferedReader().readText())
+        } catch (_: Exception) {
+        }
+        status.postDelayed({ speakStartupCheck() }, 1500)
+    }
+
+    private fun speakStartupCheck() {
+        val bits = mutableListOf<String>()
+        if (WatsonAccessibilityService.instance == null) bits += "1 accessibility service off"
+        if (!hasMic()) bits += "2 microphone permission off"
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) bits += "3 notifications off"
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        if (Build.VERSION.SDK_INT >= 23 && !pm.isIgnoringBatteryOptimizations(packageName)) bits += "4 battery not Unrestricted"
+        val grok = try {
+            packageManager.getLaunchIntentForPackage("ai.x.grok") != null
+        } catch (_: Exception) {
+            false
+        }
+        if (!grok) bits += "5 Grok not installed"
+        if (bits.isNotEmpty()) {
+            val message = bits.joinToString(". ")
+            setStatus(message)
+            WatsonSession.speak(this, message)
+        }
     }
 
     private fun scheduleStayNudge() {
@@ -320,6 +348,8 @@ class MainActivity : AppCompatActivity() {
                 "sent" -> WatsonSession.haptics.questionSent()
                 "answer" -> WatsonSession.haptics.answerReady()
                 "back" -> WatsonSession.haptics.backInWatson()
+                "progress" -> WatsonSession.haptics.progress()
+                "unsure" -> WatsonSession.haptics.unsure()
                 else -> if (kind.startsWith("control:")) WatsonSession.haptics.control(kind.removePrefix("control:"))
             }
         }

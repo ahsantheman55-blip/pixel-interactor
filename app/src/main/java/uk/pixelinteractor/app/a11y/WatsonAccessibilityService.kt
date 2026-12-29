@@ -657,4 +657,39 @@ class WatsonAccessibilityService : AccessibilityService() {
         val reachedTerms: Boolean,
         val passwordSeen: Boolean
     )
+
+    private var listOverlay: android.view.View? = null
+
+    fun showList(lines: List<String>) {
+        closeList()
+        if (lines.isEmpty()) return
+        try {
+            val list = android.widget.ListView(this)
+            list.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, lines)
+            list.setBackgroundColor(0xEEFFFFFF.toInt())
+            list.contentDescription = "Watson list. Nothing is activated until chosen."
+            val params = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                android.graphics.PixelFormat.TRANSLUCENT
+            )
+            params.gravity = android.view.Gravity.BOTTOM
+            val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+            wm.addView(list, params)
+            listOverlay = list
+        } catch (_: Exception) {
+        }
+    }
+
+    fun closeList() {
+        val view = listOverlay ?: return
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+            wm.removeView(view)
+        } catch (_: Exception) {
+        }
+        listOverlay = null
+    }
 }

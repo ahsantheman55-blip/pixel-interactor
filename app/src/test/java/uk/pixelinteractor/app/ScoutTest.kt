@@ -90,7 +90,7 @@ class ScoutTest {
         assertFalse(machine.canStart(3100))
         machine.onSpeaking(false, 4000)
         assertFalse(machine.canStart(4300))
-        assertTrue(machine.canStart(4700))
+        assertTrue(machine.canStart(6100))
         val sleep = ScoutListenMachine()
         sleep.onForeground(1)
         assertTrue(ScoutListenMachine.sleepPhrase("go to sleep Dr Watson"))

@@ -1,0 +1,107 @@
+Watson 1.0 design
+29 December 2026
+
+This document describes the planned design of Watson 1.0. It describes the intended design. 
+
+What Watson is
+Watson is a voice-driven Android assistant for Ahsan, who is blind and uses a Pixel phone. It works through Android's accessibility layer. Simple actions run on Watson's own rules, and bigger questions go to AI apps on the phone, Grok first.
+Core principle: Watson fills every AI or search text box itself. Ahsan never fills in a box.
+
+Modes
+There are two modes: command mode and dictation mode. The older modes are retired.
+Either mode can start a brief. Say "command mode" or "dictation mode", or use start, begin or commence.
+"end command" and "end dictation" close a session. Watson only acts inside these markers and ignores talk in the room, music or memos.
+Everything that is not dictation is a command. The command list narrows by context, so "playlist" means YouTube.
+Dictation has two uses: typing straight into an app's text box, or building a brief that is held until it is sent.
+A long brief can be split across several sessions. Commands and dictation feed the same brief in any order. Dictation alone, followed by send, runs as a simple search.
+"delete dictation", "delete commands so far" and "delete everything" clear parts of a brief.
+Diagnostics mode gives the detail behind problems and helps clear up ambiguous commands.
+
+Sending a brief
+After "end dictation" or "end command", an imperative sends the brief: send, submit, dispatch, proceed, finish, complete, now, okay.
+"Watson send", "Watson over", "Watson it's done", "Watson now" and "Watson okay" also send it.
+The imperative works inside a natural phrase, such as "send it" or "here, send".
+
+Waking and sleeping
+"wake up" wakes Watson. "sleep Dr Watson" puts it to sleep. "au revoir" is a temporary goodbye.
+Watson leaves a two-second pause after it speaks.
+
+Phone control
+The same navigation commands work in a browser and in an app, such as next heading, next control, next link, list a number of controls and next 10 controls. Controls and content can both be moved through in either place, and there is no separate web or app mode.
+Watson lists the controls on screen and can tap by name or number. Each number stays tied to the control that was read out.
+"tap" or "click" with a name or number acts immediately and is only a command.
+"go to" and a name reaches any element on screen: links, buttons, form fields, headings, paragraphs, images and other controls. Where sensible, Watson starts reading.
+"go to" and a number works only when a numbered list or grid is already up. "go to grid" brings one up.
+"go to" followed by an app name and then "app" or "application" opens that app. A trailing "up" is heard as "app".
+If "go to" can't find its target, Watson opens the matching list.
+"tap back", "click back", "previous" and "go back" go back a screen. Moving to the previous control is only in diagnostics mode.
+Any number works in a jump or a list, such as next 10 controls or list 77 controls.
+Landing on a control gives a firm pulse when Watson is confident and a light tick when it is unsure.
+Typing, editing, scrolling, swiping, sliders, home and finding words on screen are included.
+
+Lists and reading
+Links, buttons, text fields, headings and images each have their own list, available in normal use and in diagnostics mode.
+Lists can be flicked through with TalkBack. Nothing is activated until chosen.
+A bare number, "next" and "skip" apply to the last list read out.
+"more" gives more results while a search list is active, and otherwise scrolls.
+"find" searches the current page. "search", "find me" and "find out about" search the web.
+"play" is for media and "download" is for files.
+"read the screen" reads the focused content.
+Paragraph, heading and link navigation are included.
+Watson remembers visited links with a topic label and can remind him of earlier visits.
+
+Research
+"collect" gathers links.
+"collect the references" puts Grok's references into the link list. For a long list it numbers the first five and summarises the rest.
+"collect this page" saves the page, skips adverts and follows the story onto the next page.
+"collect this information" works in Chrome, YouTube, AI apps and phone settings.
+Research goes to Grok, hobbies to YouTube, and quick searches to a free AI.
+Curation is a tidy-up of the question, done by Grok.
+Web search tries Google, then Mojeek, OpenAlex, Brave, DuckDuckGo and Bing.
+Captchas are reported, never solved.
+
+Thesaurus
+The free Moby Thesaurus, with about 30,000 root words, is bundled offline.
+In command mode it helps match different wordings to the same command.
+In dictation mode it only suggests synonyms. There is no spell checking.
+
+Grok handover
+Watson always uses the Grok app, never the website, and needs no API key.
+It waits up to three seconds for Grok to appear and carries on as soon as it is ready.
+If Grok opens on the wrong screen, Watson uses buttons such as "open sidebar" or Back to reach the input screen. Closing Grok is the last resort.
+If the text box doesn't appear, Watson waits a couple of seconds and tries again.
+If Watson still can't reach the input screen, it says it is stuck. Ahsan sets up the window with his screen reader, and Watson then types in the same brief, with its syntax, tidying and intent kept.
+If Watson didn't fully understand the speech, it still sends what it has.
+After sending, Watson waits up to 50 seconds. Progress sounds and vibrations play while it works, with no speech.
+No answer is reported as no answer. A reply is reported as Grok having given a message.
+A Grok-side failure, such as a limit message or a missing button, moves on to the next AI, Gemini. No internet keeps him with Grok and reports it.
+The AI order is Grok, Gemini, Claude, ChatGPT, Perplexity. "next AI" moves to the next one.
+The last question is remembered so it can be sent again, and Grok's answer is saved automatically.
+Watson fills AI text boxes itself. It waits for the box to be ready, puts in the brief, the design document or other collected information, presses send, collects the reply and reads it back. Ahsan never types into the AI box.
+
+Errors
+Watson says "blocked" out loud as soon as an error appears.
+The error details go into the crash log and to another AI for diagnostics.
+Diagnostics mode gives the full cause.
+
+Logging
+Logging is on by default. Each step is written as it happens, with the time, what was heard, the step and whether it worked.
+The steps tracked are collected, interpreted, passed, connected, permitted, typed, report received, displayed and interacted.
+The log is a plain text file in a Watson folder inside Downloads. If that folder can't be made, it goes straight into Downloads and Watson says where.
+No passwords or keys are logged.
+During the Grok handover and other failures, Watson records the buttons and text on screen and saves a screenshot beside the log.
+
+Diagnostics with an AI
+Watson does not send a crash report off by itself. Ahsan dictates his own view first.
+Watson goes to Grok and waits there, or to the next AI if Grok fails.
+Ahsan gives his refined query, Watson adds the crash report, and it is sent.
+The log remains the fallback for bringing a problem back to Work Mate, the assistant that builds Watson.
+
+Setup check
+When Watson starts, it reports any setting that is off, with a number.
+1 accessibility service off. 2 microphone off. 3 notifications off. 4 battery not unrestricted. 5 Grok not installed.
+
+Later ideas
+Gemini Nano as an on-device option with "try nano".
+"read complex web" as an umbrella for headings, navigation, form fields and screenshots.
+Session resume, undo, queued announcements and clearing pop-ups.

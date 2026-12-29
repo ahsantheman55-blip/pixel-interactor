@@ -5,7 +5,7 @@ class ScoutListenMachine(
     val quoteWaitMs: Long = 500,
     val quoteBeepMs: Long = 3000,
     val quoteAfterBeepMs: Long = 2000,
-    val resumeMs: Long = 600,
+    val resumeMs: Long = 2000,
     val talkBackQuietMs: Long = 600,
     val watchdogMs: Long = 40000,
     val healthMs: Long = 20000,
@@ -516,7 +516,8 @@ class ScoutListenMachine(
 
         fun sleepPhrase(raw: String): Boolean {
             val lower = words(raw).joinToString(" ")
-            return lower.contains("go to sleep") || lower == "sleep now"
+            return lower.contains("go to sleep") || lower == "sleep now" ||
+                lower.contains("sleep dr watson") || lower.contains("au revoir")
         }
 
         fun wakePhrase(raw: String): Pair<Boolean, String> {
