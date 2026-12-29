@@ -88,7 +88,10 @@ class PageDriver(
         webView.visibility = android.view.View.VISIBLE
         if (url.contains("google.")) {
             webView.settings.userAgentString = DESKTOP_UA
+        } else if (webView.settings.userAgentString == DESKTOP_UA) {
+            webView.settings.userAgentString = null
         }
+        webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.loadUrl(httpsUrl(url))
     }
 

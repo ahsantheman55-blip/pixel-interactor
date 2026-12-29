@@ -351,6 +351,10 @@ $MATCHER
     if(title.length>=4) add(title, a.href);
   });
   [].slice.call(document.querySelectorAll('ul.results-standard h2 a, a.title')).forEach(function(a){ add(a.innerText, a.href); });
+  [].slice.call(document.querySelectorAll('a.WlydOe, div.SoaBEf a, article a')).forEach(function(a){
+    var title=(a.innerText||'').trim().split('\n')[0];
+    if(title.length>=4) add(title, a.href);
+  });
   if(blockedPage()){
     return JSON.stringify({consent:false, blocked:true, hits:[]});
   }

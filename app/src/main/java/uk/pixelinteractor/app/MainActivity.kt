@@ -44,9 +44,8 @@ class MainActivity : AppCompatActivity() {
         fun runTyped() {
             val typed = typedBox.text?.toString().orEmpty()
             typedBox.setText("")
-            scoutListen?.pause()
+            typedBox.clearFocus()
             talk?.hear(typed, spoken = false)
-            scoutListen?.start()
         }
         findViewById<Button>(R.id.runCommand).setOnClickListener { runTyped() }
         typedBox.setOnEditorActionListener { _, actionId, _ ->
@@ -291,13 +290,6 @@ class MainActivity : AppCompatActivity() {
                 if (speaking != lastSpeaking) {
                     lastSpeaking = speaking
                     scoutListen?.speaking(speaking)
-                    if (speaking) {
-                        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
-                        audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, 0)
-                    } else {
-                        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
-                        audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0)
-                    }
                 }
                 status.postDelayed(this, 200)
             }

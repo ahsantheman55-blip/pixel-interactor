@@ -374,12 +374,13 @@ class ScoutListenMachine(
             }
             return emptyList()
         }
-        if (LoopClean.isMumble(heard)) {
+        if (speechStarted && LoopClean.isMumble(heard) && !sleeping) {
             val speak = if (!mumbleSpoken) listOf(Effect.Speak("I heard a mumble.")) else emptyList()
             mumbleSpoken = true
             clearHeard()
             return speak
         }
+        mumbleSpoken = false
         return deliver(now)
     }
 

@@ -43,7 +43,10 @@ object ResearchSearch {
     }
 
     fun googleUrl(query: String): String =
-        "https://www.google.com/search?q=${enc(query)}&hl=en-GB&gbv=1"
+        "https://www.google.com/search?q=${enc(query)}&hl=en-GB"
+
+    fun googleNewsUrl(query: String): String =
+        "https://www.google.com/search?q=${enc(query)}&hl=en-GB&tbm=nws"
 
     fun bingUrl(query: String): String =
         "https://www.bing.com/search?q=${enc(query)}&form=QBLH&mkt=en-GB"

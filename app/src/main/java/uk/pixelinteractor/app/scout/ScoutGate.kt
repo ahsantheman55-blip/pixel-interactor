@@ -324,7 +324,7 @@ object ScoutGate {
     private val closers = listOf(
         "end of quotation", "end of quote", "close quotes", "close quote", "end quotes", "end quote",
         "unquotes", "unquoted", "un quote", "un-quote", "unquote", "un coat", "uncoat",
-        "on quote", "and quote", "quote off", "quotes off"
+        "on quote", "and quote", "quote off", "quotes off", "end phrase"
     )
 
     private fun openerAt(text: String, from: Int): String? {
@@ -334,6 +334,8 @@ object ScoutGate {
         if (numbered != null) return slice.substring(0, numbered.range.last + 1)
         val quoteN = Regex("""^quote\s+(?:number\s+)?(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b""").find(lower)
         if (quoteN != null) return slice.substring(0, quoteN.range.last + 1)
+        val exact = Regex("""^exact phrase\b""").find(lower)
+        if (exact != null) return slice.substring(0, exact.range.last + 1)
         if (Regex("""^quote\b""").containsMatchIn(lower) && closerAt(text, from + 5) != null) return slice.substring(0, 5)
         if (Regex("""^(?:quotes|quoted)\b""").containsMatchIn(lower) && closerAt(text, from) != null) {
             val word = Regex("""^(?:quotes|quoted)\b""").find(lower)!!.value

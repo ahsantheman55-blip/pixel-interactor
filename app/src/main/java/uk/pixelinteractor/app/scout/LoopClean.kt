@@ -7,7 +7,7 @@ object LoopClean {
         val words = raw.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         val out = mutableListOf<String>()
         for (word in words) {
-            val bare = word.lowercase().trim(',', '.', '!', '?', ';', ':')
+            val bare = word.lowercase().trim(',', '.', '!', '?', ':')
             if (bare in fillers) continue
             if (out.isNotEmpty() && out.last().equals(word, true)) continue
             out += word
