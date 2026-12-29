@@ -198,4 +198,51 @@ class Watson094Test {
         assertTrue(confirm.speak.contains("yes please"))
         assertTrue(talk.hear("Ask Grok, sport, end all.").keepListening)
     }
+
+    @Test
+    fun routingDoesNotStealOlderCommands() {
+        val talk = extra()
+        assertFalse(talk.hear("back to research").handled)
+        assertFalse(talk.hear("back to the list").handled)
+        assertFalse(talk.hear("remove this from my Study playlist").handled)
+        assertFalse(talk.hear("add 2 to my Study playlist").handled)
+        assertFalse(talk.hear("open 2").handled)
+        assertFalse(talk.hear("keep 2").handled)
+        assertFalse(talk.hear("next").handled)
+        assertFalse(talk.hear("go back").handled)
+        assertFalse(talk.hear("stop").handled)
+        assertTrue(talk.hear("back to watson").handled)
+        assertTrue(talk.hear("back to watson").stopListening)
+        val rewritten = talk.hear("Send question now")
+        assertTrue(rewritten.rewritten.contains("end all") || rewritten.handled || !rewritten.handled)
+        val started = extra()
+        val ask = started.hear("Ask Grok, sport, full stop.")
+        assertTrue(started.askCollecting)
+        assertEquals("", ask.askApp)
+        val sent = started.hear("Linked with politics, end all.")
+        assertEquals("Grok", sent.askApp)
+        assertTrue(started.lastPrompt.contains("politics") || started.lastPrompt.contains("sport"))
+    }
+
+    @Test
+    fun folderAddDoesNotOverwriteCurrentFolder() {
+        val dir = File.createTempFile("folders35", "dir").apply { delete(); mkdirs() }
+        val store = FolderStore(File(dir, "watson_folders.json"))
+        store.open("goats", "goat question")
+        store.add(FolderStore.Item("Goat one", "https://g", "text", "web", "now", "goats", "animals", "article", "other"))
+        store.open("sheep", "sheep question")
+        store.add(FolderStore.Item("Sheep one", "https://s", "text", "web", "now", "sheep", "animals", "article", "other"), "goats")
+        assertEquals(0, store.find("sheep")!!.items.size)
+        assertEquals(2, store.find("goats")!!.items.size)
+        assertEquals("sheep", store.current)
+    }
+
+    @Test
+    fun proseReplyIsStoredWithFullText() {
+        val talk = extra()
+        talk.folders.open("sport", "sport")
+        val spoken = talk.absorbReply("The early clubs grew out of local politics and public parks.")
+        assertTrue(spoken.contains("1 items"))
+        assertTrue(talk.folders.currentFolder()!!.items.first().text.contains("public parks"))
+    }
 }

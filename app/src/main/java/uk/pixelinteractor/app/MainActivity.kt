@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
     private var talk: uk.pixelinteractor.app.talk.TalkController? = null
     private var pageDriver: uk.pixelinteractor.app.talk.PageDriver? = null
     private var lastSpeaking = false
+    private var shake: uk.pixelinteractor.app.haptic.ShakeDetector? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,6 +41,12 @@ class MainActivity : AppCompatActivity() {
         WatsonSession.ensure(this)
         bindTalk()
         bindScoutListen()
+        shake = uk.pixelinteractor.app.haptic.ShakeDetector(this) {
+            runOnUiThread {
+                talk?.onShake()
+                if (WatsonSession.ready) WatsonSession.haptics.stillListening()
+            }
+        }
         val typedBox = findViewById<EditText>(R.id.typedCommand)
         fun runTyped() {
             val typed = typedBox.text?.toString().orEmpty()
@@ -135,12 +142,19 @@ class MainActivity : AppCompatActivity() {
             scoutListen?.start()
             WatsonAccessibilityService.instance?.onEditableFocused = null
         }
+        if (WatsonSession.keepListening) {
+            WatsonSession.keepListening = false
+            talk?.clearBackgroundListen()
+            if (WatsonSession.ready) WatsonSession.haptics.backInWatson()
+        }
+        shake?.start()
     }
 
     override fun onPause() {
         super.onPause()
         WatsonSession.watsonInForeground = false
         if (!WatsonSession.keepListening && talk?.keepListening != true) scoutListen?.pause()
+        shake?.stop()
     }
 
     override fun onDestroy() {
@@ -293,6 +307,19 @@ class MainActivity : AppCompatActivity() {
         controller.clipboard = { text ->
             val clip = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clip.setPrimaryClip(android.content.ClipData.newPlainText("Watson prompt", text))
+        }
+        controller.readClipboard = {
+            val clip = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        }
+        controller.onHaptic = { kind ->
+            if (WatsonSession.ready) when (kind) {
+                "pulse" -> WatsonSession.haptics.pausePulse()
+                "tick" -> WatsonSession.haptics.stillListening()
+                "sent" -> WatsonSession.haptics.questionSent()
+                "answer" -> WatsonSession.haptics.answerReady()
+                "back" -> WatsonSession.haptics.backInWatson()
+            }
         }
         controller.shareFile = { file ->
             val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)

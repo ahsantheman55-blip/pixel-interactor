@@ -99,6 +99,9 @@ class TalkController(
     var launchApp: ((String) -> Boolean)? = null
     var bringWatson: (() -> Unit)? = null
     var clipboard: ((String) -> Unit)? = null
+    var readClipboard: (() -> String)? = null
+    var onHaptic: ((String) -> Unit)? = null
+    var foregroundPackage: (() -> String)? = null
     private val dayResearch = watsonLoop.day
     private val playlists = watsonLoop.playlists
     private var playlistQueue: List<uk.pixelinteractor.app.research.PlaylistStore.Item> = emptyList()
@@ -176,11 +179,23 @@ class TalkController(
             return
         }
         maybeFetchGutenberg(snapshot.url)
-        driver.eval(WebBlockers.CLEAR) { }
+        val host = hostOf(snapshot.url)
+        driver.eval(WebBlockers.clearScript(extra.consentBySite[host] ?: extra.consentChoice)) { }
+        extra.currentDocText = snapshot.text
+        extra.currentDocTitle = snapshot.title
         WebBlockers.inspect(snapshot.url, snapshot.title, snapshot.text)?.let { report ->
-            if (report.kind != "paid" || !extra.paidMentioned) {
-                if (report.kind == "paid") extra.paidMentioned = true
+            val key = report.kind + snapshot.url
+            if (report.kind != "paid" || extra.lastPaidTitle != key) {
+                if (report.kind == "paid") {
+                    extra.lastPaidTitle = key
+                    extra.lastPurchaseUrl = snapshot.url
+                }
                 speak(report.spoken)
+                if (report.kind == "paywall") {
+                    val built = uk.pixelinteractor.app.scout.SearchQuery.build(snapshot.title.ifBlank { currentTopic })
+                    lastBuilt = built
+                    scoutPlain(built.query, googleOnly = true)
+                }
             }
         }
         extra.resourceList = snapshot.links.map {
@@ -199,14 +214,26 @@ class TalkController(
     fun tickHaptics(now: Long) {
         if (!loop.dictating()) return
         when (extra.haptic.tick(now, true)) {
-            "pulse" -> if (WatsonSessionReady()) { /* pulse via speak status only */ }
-            "send" -> submitRequest()
+            "pulse" -> onHaptic?.invoke("pulse")
+            "send" -> {
+                onHaptic?.invoke("sent")
+                if (extra.askCollecting) hear("end all", spoken = false) else submitRequest()
+            }
         }
     }
 
     private fun WatsonSessionReady(): Boolean = true
 
     fun noteSpeech(now: Long) = extra.haptic.speech(now)
+
+    fun onShake() {
+        if (extra.haptic.shake(System.currentTimeMillis())) onHaptic?.invoke("tick")
+    }
+
+    fun clearBackgroundListen() {
+        keepListening = false
+        onKeepListening?.invoke(false)
+    }
 
     fun hear(raw: String, spoken: Boolean = false) {
         noteSpeech(System.currentTimeMillis())
@@ -215,12 +242,13 @@ class TalkController(
             if (!spoken) speak("I did not hear anything. Talk to Watson and try again.")
             return
         }
+        val rewritten = uk.pixelinteractor.app.research.CommandMatch.unwrap(text)
         val cleaned = uk.pixelinteractor.app.scout.LoopPunct.commandForm(
-            uk.pixelinteractor.app.scout.LoopClean.clean(text)
+            uk.pixelinteractor.app.scout.LoopClean.clean(rewritten)
         )
         syncLoop()
-        if (handle094(cleaned)) return
-        if (handleDragon(text, spoken)) return
+        if (handle094(rewritten)) return
+        if (handleDragon(rewritten, spoken)) return
         if (listMode == "results" && scoutHits.isNotEmpty() && cleaned.split(" ").size <= 4 &&
             !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(cleaned) &&
             !uk.pixelinteractor.app.scout.LoopGate.isCommandPhrase(cleaned) &&
@@ -281,6 +309,11 @@ class TalkController(
             keepListening = true
             onKeepListening?.invoke(true)
         }
+        if (reply.stopListening) {
+            keepListening = false
+            onKeepListening?.invoke(false)
+        }
+        if (reply.haptic.isNotBlank()) onHaptic?.invoke(reply.haptic)
         if (reply.speak.startsWith("PHONE:")) {
             speak(runPhone(reply.speak.removePrefix("PHONE:")))
             return true
@@ -298,16 +331,33 @@ class TalkController(
             if (launchApp?.invoke(reply.openApp) != true) speak("I could not open that app.")
         }
         if (reply.search.isNotBlank()) {
+            pendingLeadQuery = reply.search
             val built = uk.pixelinteractor.app.scout.SearchQuery.build(reply.search)
             lastBuilt = built
             scoutPlain(built.query, googleOnly = true)
         }
-        if (cleaned.equals("back to watson", true)) {
-            keepListening = false
-            onKeepListening?.invoke(false)
-            bringWatson?.invoke()
+        if (reply.playlistVideos.isNotEmpty()) {
+            reply.playlistVideos.forEachIndexed { index, url ->
+                playlists.add("Videos", uk.pixelinteractor.app.research.PlaylistStore.Item("Video ${index + 1}", url, url))
+            }
         }
         return true
+    }
+
+    private var pendingLeadQuery = ""
+
+    fun rankLeadHits(hits: List<ResearchSearch.Hit>): List<ResearchSearch.Hit> {
+        if (pendingLeadQuery.isBlank()) return hits
+        val held = extra.folders.currentFolder()?.let { folder ->
+            (folder.seen + folder.items.map { it.link } + folder.items.map { it.title }).map { it.lowercase() }.toSet()
+        }.orEmpty()
+        val ranked = uk.pixelinteractor.app.research.LeadChase.rank(
+            extra.currentDocText.ifBlank { pendingLeadQuery },
+            hits.map { it.title to it.url },
+            held
+        )
+        pendingLeadQuery = ""
+        return ranked.mapNotNull { pair -> hits.firstOrNull { it.url == pair.second } }
     }
 
     private fun relayAi(appName: String, prompt: String) {
@@ -335,22 +385,55 @@ class TalkController(
         keepListening = true
         onKeepListening?.invoke(true)
         launchApp?.invoke(pkg)
+        waitForApp(appName, pkg, prompt, 0)
+    }
+
+    private fun waitForApp(appName: String, pkg: String, prompt: String, attempt: Int) {
         main.postDelayed({
-            val box = service.nodes().firstOrNull { it.editable && !it.password }
+            val service = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance
+            val front = service?.foregroundPackage.orEmpty()
+            if (service == null || front != pkg) {
+                if (attempt < 8) waitForApp(appName, pkg, prompt, attempt + 1)
+                else speak("I could not get $appName in front. The prompt is ready to paste. Say bring this back after you send it.")
+                return@postDelayed
+            }
+            val box = service.nodes().firstOrNull { node ->
+                node.editable && !node.password && node.node.packageName?.toString() == pkg
+            }
             if (box == null) {
-                speak("I could not find the $appName input. The prompt is on the clipboard.")
+                speak("I found $appName but not its input. The prompt is ready to paste.")
                 return@postDelayed
             }
             val args = android.os.Bundle()
             args.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, prompt)
             val set = box.node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             if (!set) {
-                speak("I could not put the prompt into $appName. It is on the clipboard.")
+                speak("I could not put the prompt into $appName.")
                 return@postDelayed
             }
-            val send = service.nodes().firstOrNull { it.clickable && it.label.contains("send", true) }
-            send?.node?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
-            speak("Sent to $appName. Say bring this back when the answer is ready.")
+            val send = service.nodes().firstOrNull { it.clickable && (it.label.contains("send", true) || it.label.contains("submit", true)) }
+            val clicked = send?.node?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+            if (!clicked) {
+                speak("The prompt is in $appName, but I could not press send.")
+                return@postDelayed
+            }
+            speak("Sent to $appName.")
+            watchReply(appName, pkg, "", 0)
+        }, 700)
+    }
+
+    private fun watchReply(appName: String, pkg: String, previous: String, stable: Int) {
+        main.postDelayed({
+            val service = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance ?: return@postDelayed
+            if (service.foregroundPackage != pkg) return@postDelayed
+            val visible = service.nodes().filter { !it.password }.map { it.label }.filter { it.length > 20 }.joinToString("\n")
+            if (visible.isNotBlank() && visible == previous && stable >= 2) {
+                extra.lastReply = visible
+                onHaptic?.invoke("answer")
+                speak("The $appName answer is ready. Say bring this back.")
+                return@postDelayed
+            }
+            if (stable < 12) watchReply(appName, pkg, visible, if (visible == previous) stable + 1 else 0)
         }, 1500)
     }
 
@@ -362,9 +445,14 @@ class TalkController(
         }
         val copy = service.nodes().firstOrNull { it.label.contains("copy", true) }
         copy?.node?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
-        val visible = service.nodes().map { it.label }.filter { it.length > 40 }.joinToString("\n")
-        speak(extra.absorbReply(visible.ifBlank { extra.lastReply }))
+        val visible = service.nodes().filter { !it.password }.map { it.label }.filter { it.length > 20 }.joinToString("\n")
         bringWatson?.invoke()
+        main.postDelayed({
+            val clip = readClipboard?.invoke().orEmpty()
+            val reply = clip.ifBlank { visible }.ifBlank { extra.lastReply }
+            speak(extra.absorbReply(reply))
+            onHaptic?.invoke("back")
+        }, 600)
     }
 
     private fun runPhone(command: String): String {
@@ -374,7 +462,11 @@ class TalkController(
         val nodes = service.nodes().filter { !it.password }
         if (lower.startsWith("open ")) {
             val name = command.removePrefix("open ").trim()
-            val launch = context.packageManager.getLaunchIntentForPackage(name)
+            val apps = context.packageManager.getInstalledApplications(0)
+            val match = apps.firstOrNull {
+                context.packageManager.getApplicationLabel(it).toString().equals(name, true)
+            }
+            val launch = match?.let { context.packageManager.getLaunchIntentForPackage(it.packageName) }
             if (launch != null) {
                 context.startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 return "Opening $name."
@@ -389,16 +481,26 @@ class TalkController(
             service.goHome()
             return "Going home."
         }
-        if (lower == "where am I" || lower == "where am i") return service.foregroundPackage.ifBlank { "I cannot tell which app is in front." }
+        if (lower == "where am I" || lower == "where am i") {
+            val pkg = service.foregroundPackage
+            val label = try {
+                context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
+            } catch (_: Exception) {
+                pkg
+            }
+            return label.ifBlank { "I cannot tell which app is in front." }
+        }
         if (lower == "list controls") return nodes.take(8).mapIndexed { i, n -> "${i + 1}. ${n.label}" }.joinToString(". ")
+        if (lower == "next" || lower == "next control") extra.phoneCursor = (extra.phoneCursor + 1).coerceAtMost((nodes.size - 1).coerceAtLeast(0))
+        if (lower == "previous" || lower == "previous control") extra.phoneCursor = (extra.phoneCursor - 1).coerceAtLeast(0)
         if (lower == "what is this" || lower == "next" || lower == "next control" || lower == "previous" || lower == "previous control") {
-            val node = nodes.firstOrNull() ?: return "I cannot see a control."
+            val node = nodes.getOrNull(extra.phoneCursor) ?: return "I cannot see a control."
             return uk.pixelinteractor.app.research.PhoneNav.narrate(
                 uk.pixelinteractor.app.research.PhoneNav.Control(
                     node.label,
                     uk.pixelinteractor.app.research.PhoneNav.kindOf(node.className, node.editable, node.clickable),
                     "",
-                    1,
+                    extra.phoneCursor + 1,
                     nodes.size.coerceAtLeast(1),
                     uk.pixelinteractor.app.research.PhoneNav.place(node.bounds.left, node.bounds.top, 1080, 1920),
                     node.password
@@ -407,7 +509,8 @@ class TalkController(
         }
         if (lower == "tap" || lower.startsWith("tap ")) {
             val name = command.removePrefix("tap").trim()
-            return if (name.isBlank()) service.tapNamed(nodes.firstOrNull()?.label.orEmpty(), false) else service.tapNamed(name, false)
+            val target = if (name.isBlank()) nodes.getOrNull(extra.phoneCursor)?.label.orEmpty() else name
+            return service.tapNamed(target, false)
         }
         if (lower.startsWith("type ")) {
             val box = service.nodes().firstOrNull { it.editable && !it.password } ?: return "I cannot find a text box."
@@ -1012,7 +1115,7 @@ class TalkController(
             }
             loopItems = emptyList()
             loopBatch = false
-            speak("Google didn't return results. The search page showed: ${lastSerpShown.ifBlank { "no result titles" }}. Say use Mojeek or try again.")
+            speak("Google didn't return results. The search page showed: ${driver.lastSerpShown.ifBlank { "no result titles" }}. Say use Mojeek or try again.")
             return
         }
         val engine = scoutChain[scoutChainIndex]
@@ -1080,7 +1183,7 @@ class TalkController(
     }
 
     private fun finishScoutPresent(hits: List<ResearchSearch.Hit>, engine: String) {
-        val ranked = uk.pixelinteractor.app.scout.PortalGroups.rank(hits, scoutPlainQuery, loopNews)
+        val ranked = rankLeadHits(uk.pixelinteractor.app.scout.PortalGroups.rank(hits, scoutPlainQuery, loopNews))
         if (loopItems.size > 1) {
             loopGroups += (loopItems.getOrNull(loopIndex)?.topic ?: scoutPlainQuery) to ranked
             loopIndex += 1

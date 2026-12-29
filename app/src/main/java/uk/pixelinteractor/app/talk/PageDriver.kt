@@ -145,6 +145,9 @@ class PageDriver(
         }
     }
 
+    var lastSerpShown: String = ""
+        private set
+
     fun extractSerp(done: (consent: Boolean, hits: List<Pair<String, String>>) -> Unit) {
         eval(PageScripts.SERP) { raw ->
             val hits = mutableListOf<Pair<String, String>>()
@@ -154,6 +157,7 @@ class PageDriver(
                 val obj = JSONObject(raw)
                 consent = obj.optBoolean("consent")
                 blocked = obj.optBoolean("blocked")
+                lastSerpShown = obj.optString("shown")
                 val array = obj.optJSONArray("hits") ?: JSONArray()
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue

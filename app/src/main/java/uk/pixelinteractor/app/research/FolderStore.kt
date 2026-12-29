@@ -123,6 +123,7 @@ class FolderStore(private val file: File) {
             val time = when {
                 whenWord.contains("yesterday") && folder.updated.contains(yesterday()) -> 2
                 whenWord.contains("today") && folder.updated.contains(today()) -> 2
+                whenWord.contains("last week") && folder.updated >= weekAgo() -> 2
                 else -> 0
             }
             score + time
@@ -133,13 +134,26 @@ class FolderStore(private val file: File) {
     }
 
     fun spoken(folder: Folder): String {
-        return "${folder.name}, last worked ${folder.updated}, ${folder.items.size} items. Question: ${folder.question.ifBlank { "none saved" }}."
+        val stopped = folder.items.lastOrNull()?.title ?: "the start"
+        return "${folder.name}, last worked ${folder.updated}, ${folder.items.size} items. Question: ${folder.question.ifBlank { "none saved" }}. You stopped at $stopped."
+    }
+
+    fun replaceItem(index: Int, item: Item) {
+        val folder = currentFolder() ?: return
+        if (index !in folder.items.indices) return
+        val items = folder.items.toMutableList()
+        items[index] = item
+        replace(folder.copy(items = items, updated = stamp()))
+    }
+
+    fun markSeen(lead: String) {
+        val folder = currentFolder() ?: return
+        replace(folder.copy(seen = (folder.seen + lead).distinct(), updated = stamp()))
     }
 
     private fun replace(folder: Folder) {
-        folders = folders.map { if (it.name.equals(folder.name, true) || it.name == current) folder else it }.toMutableList()
-        if (folders.none { it.name == folder.name }) folders += folder
-        current = folder.name
+        folders = folders.map { if (it.name.equals(folder.name, true)) folder else it }.toMutableList()
+        if (folders.none { it.name.equals(folder.name, true) }) folders += folder
         save()
     }
 
@@ -220,6 +234,7 @@ class FolderStore(private val file: File) {
         fun stamp(): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.UK).format(Date())
         fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(Date())
         fun yesterday(): String = SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(Date(System.currentTimeMillis() - 86400000L))
+        fun weekAgo(): String = SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(Date(System.currentTimeMillis() - 7 * 86400000L))
         fun tokens(raw: String): List<String> =
             raw.lowercase().replace(Regex("[^a-z0-9 ]"), " ").split(Regex("\\s+")).filter { it.length > 2 }
 

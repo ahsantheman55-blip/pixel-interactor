@@ -60,6 +60,10 @@ object AiApps {
             }
         }
         flush()
+        if (items.isEmpty() && reply.trim().length >= 20) {
+            val title = reply.lineSequence().firstOrNull { it.isNotBlank() }?.take(80) ?: "Answer"
+            items += Found(title, "", "article", "", FolderStore.labelOf(reply))
+        }
         return items
     }
 

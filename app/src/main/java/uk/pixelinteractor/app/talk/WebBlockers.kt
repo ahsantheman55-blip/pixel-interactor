@@ -22,17 +22,30 @@ object WebBlockers {
         return null
     }
 
-    const val CLEAR = """
+    fun clearScript(choice: String): String {
+        val prefer = if (choice == "accept") "accept" else "reject"
+        return """
 (function(){
   try {
-    var labels=['reject all','accept all','i agree','accept cookies','got it','no thanks','not now','maybe later','close','dismiss','continue in browser','stay on web','united kingdom','english'];
-    var nodes=[].slice.call(document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]'));
+    var prefer='$prefer';
+    var consent=['reject all','accept all','i agree','accept cookies'];
+    var dismiss=['no thanks','not now','maybe later','dismiss','continue in browser','stay on web','deny','block','dont allow',"don't allow"];
+    var nodes=[].slice.call(document.querySelectorAll('button,[role=button],input[type=button],input[type=submit]'));
     var clicked=[];
+    var chose=false;
     nodes.forEach(function(el){
       var t=((el.innerText||el.value||el.getAttribute('aria-label')||'')+'').toLowerCase().trim();
-      if(!t) return;
-      if(labels.some(function(l){ return t===l || t.indexOf(l)===0; })){
-        if(/pay|subscribe|buy|install|create account|sign up/.test(t) && t.indexOf('reject')<0) return;
+      if(!t || t.length>40) return;
+      if(/pay|subscribe|buy|install|create account|sign up/.test(t)) return;
+      var consentHit=consent.some(function(l){ return t===l || t.indexOf(l)===0; });
+      if(consentHit){
+        if(chose) return;
+        if(prefer==='reject' && t.indexOf('accept')===0) return;
+        if(prefer==='accept' && t.indexOf('reject')===0) return;
+        try { el.click(); clicked.push(t); chose=true; } catch(e) {}
+        return;
+      }
+      if(dismiss.some(function(l){ return t===l; })){
         try { el.click(); clicked.push(t); } catch(e) {}
       }
     });
@@ -41,4 +54,5 @@ object WebBlockers {
   } catch(e) { return JSON.stringify({ok:false, reason:String(e)}); }
 })()
 """
+    }
 }

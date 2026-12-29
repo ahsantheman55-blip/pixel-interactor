@@ -29,7 +29,7 @@ class HapticCue(
             pulsed = true
             return "pulse"
         }
-        if (quiet >= pauseMs + extraMs) {
+        if (enabled && pulsed && quiet >= pauseMs + extraMs) {
             pauseAt = 0
             pulsed = false
             return "send"

@@ -23,6 +23,11 @@ class Haptics(context: Context) {
     fun successBig() = waveform(longArrayOf(0, 80, 50, 180, 50, 220))
     fun error() = waveform(longArrayOf(0, 180, 70, 180))
     fun mark() = pulse(50, 120)
+    fun pausePulse() = pulse(30, 90)
+    fun stillListening() = waveform(longArrayOf(0, 18, 40, 18))
+    fun questionSent() = pulse(80, 180)
+    fun answerReady() = waveform(longArrayOf(0, 50, 60, 50))
+    fun backInWatson() = pulse(120, 40)
 
     private fun pulse(ms: Long, amplitude: Int) {
         if (!vibrator.hasVibrator()) return
