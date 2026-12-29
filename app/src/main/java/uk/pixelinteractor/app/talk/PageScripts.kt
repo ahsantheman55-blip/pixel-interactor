@@ -386,7 +386,10 @@ $MATCHER
     }
   }
   var shown=((document.body && document.body.innerText)||'').replace(/\s+/g,' ').trim().slice(0,240);
-  return JSON.stringify({consent:false, hits:hits.slice(0,8), shown:shown, title:document.title||''});
+  var box='';
+  var field=document.querySelector('input[name=q], textarea[name=q], input[type=search], input[aria-label*=Search], input[title*=Search]');
+  if(field) box=(field.value||field.getAttribute('value')||'');
+  return JSON.stringify({consent:false, hits:hits.slice(0,8), shown:shown, title:document.title||'', searchBox:box});
   } catch(e) { return JSON.stringify({ok:false, consent:false, hits:[], reason:String(e)}); }
 })()
 """

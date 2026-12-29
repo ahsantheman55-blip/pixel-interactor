@@ -28,6 +28,7 @@ class WatsonAccessibilityService : AccessibilityService() {
         private set
     var onEditableFocused: ((String, Boolean) -> Unit)? = null
     var onAppChanged: ((String) -> Unit)? = null
+    var onLearnedControl: ((String, String) -> Unit)? = null
     private var lastPromptedLabel: String = ""
     private val editHistory = mutableListOf<EditVisit>()
     var stayHere: Boolean = false
@@ -83,6 +84,12 @@ class WatsonAccessibilityService : AccessibilityService() {
                 onAppChanged?.invoke(pkg)
             } else {
                 foregroundPackage = pkg
+            }
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED || event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            event.source?.let { source ->
+                lastFocusedEditable = if (source.isEditable) source else lastFocusedEditable
+                onLearnedControl?.invoke(NodeWalker.labelOf(source), source.viewIdResourceName.orEmpty())
             }
         }
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
@@ -170,6 +177,28 @@ class WatsonAccessibilityService : AccessibilityService() {
             scrollable.performAction(action)
         }
         return gestured
+    }
+
+    fun captureAndRead() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        takeScreenshot(
+            android.view.Display.DEFAULT_DISPLAY,
+            screenshotExecutor,
+            object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val bitmap = android.graphics.Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                    screenshot.hardwareBuffer.close()
+                    if (bitmap == null) return
+                    uk.pixelinteractor.app.trouble.OcrReader.readPositions(bitmap) { spoken ->
+                        uk.pixelinteractor.app.WatsonSession.speak(
+                            this@WatsonAccessibilityService,
+                            spoken
+                        )
+                    }
+                }
+                override fun onFailure(errorCode: Int) {}
+            }
+        )
     }
 
     fun tapNamed(name: String, omitLinkWord: Boolean): String {

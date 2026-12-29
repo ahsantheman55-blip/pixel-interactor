@@ -503,6 +503,12 @@ class ScoutListenMachine(
 
         fun greeting(raw: String): Pair<Boolean, String> {
             val tokens = words(raw)
+            val joined = tokens.joinToString(" ")
+            if (joined.contains("hello dr watson") || joined.contains("hello watson")) {
+                val rest = joined.substringAfter("watson").trim()
+                if (rest.startsWith("back")) return true to ""
+                return true to rest
+            }
             val prefixes = listOf(listOf("hello", "dr", "watson"), listOf("hello", "watson"), listOf("hi", "watson"), listOf("hi", "dr", "watson"))
             val hit = prefixes.firstOrNull { tokens.size >= it.size && tokens.take(it.size) == it } ?: return false to raw.trim()
             return true to tokens.drop(hit.size).joinToString(" ")
@@ -510,11 +516,16 @@ class ScoutListenMachine(
 
         fun sleepPhrase(raw: String): Boolean {
             val lower = words(raw).joinToString(" ")
-            return lower in setOf("go to sleep", "go to sleep dr watson", "sleep now")
+            return lower.contains("go to sleep") || lower == "sleep now"
         }
 
         fun wakePhrase(raw: String): Pair<Boolean, String> {
             val tokens = words(raw)
+            val joined = tokens.joinToString(" ")
+            if (joined.contains("wake up") && joined.contains("watson")) {
+                return true to joined.substringAfter("watson").trim()
+            }
+            if (joined.contains("hello dr watson")) return true to ""
             val prefixes = listOf(listOf("wake", "up", "dr", "watson"), listOf("wake", "up", "watson"), listOf("wake", "up"))
             val hit = prefixes.firstOrNull { tokens.size >= it.size && tokens.take(it.size) == it } ?: return false to raw.trim()
             return true to tokens.drop(hit.size).joinToString(" ")

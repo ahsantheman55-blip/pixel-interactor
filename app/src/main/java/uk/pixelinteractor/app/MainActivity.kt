@@ -320,6 +320,7 @@ class MainActivity : AppCompatActivity() {
                 "sent" -> WatsonSession.haptics.questionSent()
                 "answer" -> WatsonSession.haptics.answerReady()
                 "back" -> WatsonSession.haptics.backInWatson()
+                else -> if (kind.startsWith("control:")) WatsonSession.haptics.control(kind.removePrefix("control:"))
             }
         }
         controller.shareFile = { file ->
@@ -404,9 +405,10 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             scoutListen?.machine()?.wake()
-            WatsonSession.speak(this, "I'm awake.")
+            val place = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance?.foregroundPackage.orEmpty()
+            WatsonSession.speak(this, if (place.isBlank()) "I'm awake." else "I'm awake. You are in $place.")
             talk?.expectReply()
-            if (rest.isNotBlank()) talk?.hear(rest, spoken = true)
+            if (rest.isNotBlank() && rest != "back please" && rest != "back") talk?.hear(rest, spoken = true)
             return
         }
         val (greeted, rest) = uk.pixelinteractor.app.scout.ScoutListenMachine.greeting(raw)

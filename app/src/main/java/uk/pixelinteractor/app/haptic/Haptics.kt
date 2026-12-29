@@ -29,6 +29,21 @@ class Haptics(context: Context) {
     fun answerReady() = waveform(longArrayOf(0, 50, 60, 50))
     fun backInWatson() = pulse(120, 40)
 
+    fun control(kind: String, confident: Boolean = true) {
+        if (!confident) {
+            pulse(12, 40)
+            return
+        }
+        when (kind) {
+            "button" -> pulse(40, 180)
+            "link" -> waveform(longArrayOf(0, 18, 30, 18))
+            "text box", "field" -> pulse(22, 90)
+            "slider" -> waveform(longArrayOf(0, 12, 20, 12, 20, 12))
+            "heading" -> pulse(55, 140)
+            else -> pulse(16, 70)
+        }
+    }
+
     private fun pulse(ms: Long, amplitude: Int) {
         if (!vibrator.hasVibrator()) return
         vibrator.vibrate(VibrationEffect.createOneShot(ms, amplitude.coerceIn(1, 255)))

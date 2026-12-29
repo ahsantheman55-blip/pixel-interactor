@@ -21,6 +21,12 @@ object YouTubeLinks {
         return "https://www.youtube.com/watch?v=$id"
     }
 
+    fun channelUrl(raw: String): String? {
+        val text = raw.trim()
+        val channel = Regex("""youtube\.com/(?:channel/|c/|@)([A-Za-z0-9._-]+)""").find(text) ?: return null
+        return "https://www.youtube.com/${channel.value.substringAfter("youtube.com/")}"
+    }
+
     fun playlistUrl(raw: String): String? {
         val id = playlistId.find(raw)?.groupValues?.get(1) ?: return null
         if (id.equals("HL", ignoreCase = true) || id.equals("WL", ignoreCase = true)) {

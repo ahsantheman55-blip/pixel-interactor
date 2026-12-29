@@ -12,7 +12,11 @@ class BoxStore(private val file: File) {
         val topic: String,
         val why: String,
         val weight: String = "light",
-        val foundAt: String = ""
+        val foundAt: String = "",
+        val link: String = "",
+        val localPath: String = "",
+        val mediaKind: String = "",
+        val storage: String = ""
     )
 
     data class Boxes(
@@ -126,6 +130,10 @@ class BoxStore(private val file: File) {
                     .put("why", item.why)
                     .put("weight", item.weight)
                     .put("foundAt", item.foundAt)
+                    .put("link", item.link)
+                    .put("localPath", item.localPath)
+                    .put("mediaKind", item.mediaKind)
+                    .put("storage", item.storage)
             )
         }
         return array
@@ -138,7 +146,11 @@ class BoxStore(private val file: File) {
             Item(
                 obj.optString("title"), obj.optString("text"), obj.optString("source"),
                 obj.optString("topic"), obj.optString("why"), obj.optString("weight", "light"),
-                obj.optString("foundAt")
+                obj.optString("foundAt"),
+                obj.optString("link"),
+                obj.optString("localPath"),
+                obj.optString("mediaKind"),
+                obj.optString("storage")
             )
         }
     }

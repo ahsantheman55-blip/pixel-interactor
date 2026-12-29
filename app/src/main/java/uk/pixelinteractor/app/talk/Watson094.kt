@@ -63,6 +63,14 @@ class Watson094(private val dir: File) {
     var justConfirmed = false
     var pendingPhone = ""
     var crawlCount = 0
+    val trail = mutableListOf<String>()
+    var onwardLinks: List<Pair<String, String>> = emptyList()
+    var controlBook: uk.pixelinteractor.app.research.ControlBook.Listing = uk.pixelinteractor.app.research.ControlBook.Listing()
+    val usedControlKeys = mutableSetOf<String>()
+    var talkBackLearning = false
+    var headingLevel = 0
+    val recentApps = mutableListOf<String>()
+    var blockedUrl = ""
 
     init {
         loadBuys()
@@ -88,7 +96,7 @@ class Watson094(private val dir: File) {
     )
 
     fun hear(raw: String): Reply {
-        val unwrapped = AskRoute.rewrite(CommandMatch.unwrap(raw))
+        val unwrapped = AskRoute.rewriteIfAsk(CommandMatch.unwrap(raw))
         val text = LoopPunct.commandForm(unwrapped)
         val lower = LoopPunct.normal(text)
         if (pendingGuess.isNotBlank()) {
@@ -187,6 +195,8 @@ class Watson094(private val dir: File) {
         }
         if (lower == "end phone navigation") {
             phoneMode = false
+            listingControls = false
+            controlOffset = 0
             return Reply(true, "Phone navigation is off.", stopListening = true)
         }
         if (phoneMode && !letsWatsonThrough(lower)) return phone(text, lower)
@@ -338,6 +348,7 @@ class Watson094(private val dir: File) {
             curation = true
             curationOffset = 0
             rankedView = ranked()
+            rememberSpoken(rankedView)
             return Reply(true, "Curation mode. ${speakItems(rankedView.take(5))}")
         }
         val curationCommand = lower in setOf(
@@ -355,6 +366,7 @@ class Watson094(private val dir: File) {
         if (lower == "what have i got") {
             rankedView = ranked()
             curationOffset = 0
+            rememberSpoken(rankedView)
             return Reply(true, speakItems(rankedView.take(5)))
         }
         if (lower == "next five") {
@@ -673,6 +685,7 @@ class Watson094(private val dir: File) {
     private fun showRanked(items: List<FolderStore.Item>): Reply {
         rankedView = items
         curationOffset = 0
+        rememberSpoken(items)
         return Reply(true, speakItems(items.take(5)))
     }
 
@@ -683,9 +696,12 @@ class Watson094(private val dir: File) {
         spokenResources().drop(resourceOffset).take(5)
 
     private fun spokenItems(): List<FolderStore.Item> {
-        val items = if (rankedView.isNotEmpty()) rankedView else folders.currentFolder()?.items.orEmpty()
+        if (lastSpokenList.isNotEmpty()) return lastSpokenList
+        return folders.currentFolder()?.items.orEmpty()
+    }
+
+    fun rememberSpoken(items: List<FolderStore.Item>) {
         lastSpokenList = items
-        return items
     }
 
     private fun boxesAndInternet(text: String, lower: String): Reply? {
@@ -717,7 +733,17 @@ class Watson094(private val dir: File) {
             if (box.isBlank()) return@let
             val title = currentDocTitle.ifBlank { folders.currentFolder()?.items?.lastOrNull()?.title ?: "Saved item" }
             val body = currentDocText.ifBlank { folders.currentFolder()?.items?.lastOrNull()?.text ?: title }
-            boxes.add(box, uk.pixelinteractor.app.research.BoxStore.Item(title, body, currentDocTitle, folders.current, "saved by voice", if (body.length > 800) "heavy" else "light"))
+            boxes.add(
+                box,
+                uk.pixelinteractor.app.research.BoxStore.Item(
+                    title, body, currentDocTitle.ifBlank { "page" }, folders.current.ifBlank { title },
+                    "saved because you asked to keep it for ${boxes.spokenName(box)}",
+                    if (body.length > 800) "heavy" else "light",
+                    link = "",
+                    mediaKind = if (box == "media") "video" else "",
+                    storage = if (box == "media") "online only" else ""
+                )
+            )
             return Reply(true, "Added to ${boxes.spokenName(box)}.")
         }
         Regex("""(?i)^(?:list|show|read) (?:the )?(.+?)(?: box)?$""").find(text)?.let {

@@ -147,6 +147,10 @@ class PageDriver(
 
     var lastSerpShown: String = ""
         private set
+    var lastSearchBox: String = ""
+        private set
+    var lastConsent: Boolean = false
+        private set
 
     fun extractSerp(done: (consent: Boolean, hits: List<Pair<String, String>>) -> Unit) {
         eval(PageScripts.SERP) { raw ->
@@ -158,6 +162,8 @@ class PageDriver(
                 consent = obj.optBoolean("consent")
                 blocked = obj.optBoolean("blocked")
                 lastSerpShown = obj.optString("shown")
+                lastSearchBox = obj.optString("searchBox")
+                lastConsent = consent
                 val array = obj.optJSONArray("hits") ?: JSONArray()
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue

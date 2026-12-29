@@ -18,4 +18,21 @@ object OcrReader {
                 done("Text recognition failed on this screenshot.")
             }
     }
+
+    fun readPositions(bitmap: Bitmap, done: (String) -> Unit) {
+        val image = InputImage.fromBitmap(bitmap, 0)
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        recognizer.process(image)
+            .addOnSuccessListener { result ->
+                val lines = result.textBlocks.flatMap { it.lines }.mapIndexed { index, line ->
+                    val box = line.boundingBox
+                    val place = if (box == null) "" else " at ${box.centerX()},${box.centerY()}"
+                    "${index + 1}. ${line.text}$place"
+                }
+                done(if (lines.isEmpty()) "Text recognition found no words on the screen." else lines.take(12).joinToString(". "))
+            }
+            .addOnFailureListener {
+                done("Text recognition failed on this screen.")
+            }
+    }
 }

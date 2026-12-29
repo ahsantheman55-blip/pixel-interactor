@@ -50,7 +50,19 @@ object AskRoute {
         return text.trim()
     }
 
+    fun looksLikeAsk(raw: String): Boolean {
+        val stripped = stripLeadIns(raw)
+        val lower = LoopPunct.normal(stripped)
+        if (lower.startsWith("question starts ")) {
+            val rest = stripped.substring(stripped.lowercase().indexOf("question starts") + "question starts".length).trim()
+            return looksLikeAsk(rest) || namedLoose(rest) != null
+        }
+        return lower.startsWith("ask ") || lower.startsWith("take this to ") || lower.startsWith("check this with ") ||
+            (lower.contains(" ask ") && namedLoose(stripped) != null)
+    }
+
     fun rewrite(raw: String): String {
+        if (!looksLikeAsk(raw)) return raw.trim()
         var text = stripLeadIns(raw)
         val lower = LoopPunct.normal(text)
         if (lower.startsWith("question starts ")) {
@@ -60,6 +72,15 @@ object AskRoute {
             text = text.replace(Regex("""(?i)^search\s+"""), "")
         }
         return normalizeNames(text)
+    }
+
+    fun rewriteIfAsk(raw: String): String =
+        if (looksLikeAsk(raw)) rewrite(raw) else raw.trim()
+
+    private fun namedLoose(raw: String): AiApps.App? {
+        val text = normalizeNames(stripLeadIns(raw))
+        val lower = LoopPunct.normal(text)
+        return AiApps.order.firstOrNull { lower.contains(it.name.lowercase()) }
     }
 
     fun normalizeNames(raw: String): String {

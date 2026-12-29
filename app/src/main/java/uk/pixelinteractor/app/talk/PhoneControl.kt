@@ -1,0 +1,36 @@
+package uk.pixelinteractor.app.talk
+
+import uk.pixelinteractor.app.research.ControlBook
+import uk.pixelinteractor.app.scout.PlaylistName
+
+object PhoneControl {
+    data class Tap(
+        val entry: ControlBook.Entry?,
+        val spokenNumber: Int?,
+        val missing: Boolean,
+        val reason: String = ""
+    )
+
+    fun tapTarget(listing: ControlBook.Listing, command: String): Tap {
+        val lower = command.lowercase().trim()
+        val name = lower.removePrefix("tap").trim()
+        val number = PlaylistName.number(name.ifBlank { lower })
+        val held = when {
+            number != null -> ControlBook.byNumber(listing, number)
+            name.isBlank() -> listing.entries.firstOrNull()
+            else -> ControlBook.byName(listing, name)
+        }
+        if (held == null) {
+            return Tap(null, number, true, if (number != null) "There is no control $number on the list I read." else "I'm not sure.")
+        }
+        return Tap(held, held.number, false)
+    }
+
+    fun confirmSame(listing: ControlBook.Listing, current: List<ControlBook.Entry>, command: String): Tap {
+        val first = tapTarget(listing, command)
+        val held = first.entry ?: return first
+        val found = ControlBook.refind(held, current)
+            ?: return Tap(null, held.number, true, "I cannot find control ${held.number}, ${held.name}, any more. I will not tap something else.")
+        return Tap(found, held.number, false)
+    }
+}

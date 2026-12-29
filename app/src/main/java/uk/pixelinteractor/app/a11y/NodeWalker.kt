@@ -51,13 +51,41 @@ object NodeWalker {
     }
 
     fun labelOf(node: AccessibilityNodeInfo): String {
+        val labelled = try {
+            node.labeledBy?.let { labelOfSelf(it) }
+        } catch (_: Exception) {
+            null
+        }
+        val nearby = node.parent?.let { parent ->
+            (0 until parent.childCount).mapNotNull { parent.getChild(it) }
+                .map { labelOfSelf(it) }
+                .firstOrNull { it.isNotBlank() && it != labelOfSelf(node) }
+        }
         val parts = listOf(
             node.text?.toString(),
             node.contentDescription?.toString(),
             node.hintText?.toString(),
-            node.viewIdResourceName?.substringAfterLast('/')
+            labelled,
+            nearby,
+            node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ')
         )
         return parts.mapNotNull { it?.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" ")
+    }
+
+    fun destinationOf(node: AccessibilityNodeInfo): String {
+        val extras = node.extras
+        val keys = listOf("targetUrl", "url", "android.view.accessibility.extra.DATA_TEXT", "chromeRole")
+        keys.forEach { key ->
+            val value = extras?.getCharSequence(key)?.toString().orEmpty()
+            if (value.startsWith("http")) return value
+        }
+        val text = listOf(node.text?.toString(), node.contentDescription?.toString()).joinToString(" ")
+        return Regex("""https?://\S+""").find(text)?.value.orEmpty()
+    }
+
+    private fun labelOfSelf(node: AccessibilityNodeInfo): String {
+        return listOf(node.text?.toString(), node.contentDescription?.toString(), node.hintText?.toString())
+            .mapNotNull { it?.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" ")
     }
 
     fun clickableSelfOrParent(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
