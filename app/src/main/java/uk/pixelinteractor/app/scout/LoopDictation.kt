@@ -69,13 +69,25 @@ class LoopDictation {
     }
 
     fun ingest(raw: String, spoken: Boolean, resultsOpenNow: Boolean, mediaPlaying: Boolean): Turn {
+        val turns = ingestAll(raw, spoken, resultsOpenNow, mediaPlaying)
+        return turns.lastOrNull() ?: Turn(Kind.IGNORE, mode = mode)
+    }
+
+    fun ingestAll(raw: String, spoken: Boolean, resultsOpenNow: Boolean, mediaPlaying: Boolean): List<Turn> {
         resultsOpen = resultsOpenNow
-        val cleaned = LoopClean.clean(LoopPunct.spoken(raw))
+        val treatStops = dictating() || LoopPunct.hasFullStop(raw) || raw.contains('.') || raw.contains('。')
+        val pieces = LoopPunct.parts(raw, treatStops)
+        if (pieces.isEmpty()) return listOf(Turn(Kind.IGNORE, mode = mode))
+        return pieces.map { piece -> ingestOne(piece, spoken, mediaPlaying) }
+    }
+
+    private fun ingestOne(raw: String, spoken: Boolean, mediaPlaying: Boolean): Turn {
+        val cleaned = LoopClean.clean(LoopPunct.dictationForm(raw, treatStops = true))
         if (cleaned.isBlank()) return Turn(Kind.IGNORE, mode = mode)
         noteSpeech()
         if (LoopPunct.isCancel(cleaned) && dictating()) return discard()
-        if (dictating() && LoopPunct.normal(cleaned) == "stop") {
-            return Turn(Kind.COMMAND, text = cleaned, mode = mode)
+        if (LoopPunct.normal(cleaned) == "stop") {
+            return Turn(Kind.COMMAND, text = "stop", mode = mode)
         }
         if (mode == Mode.COMMAND) return commandTurn(cleaned, spoken, mediaPlaying)
         return collect(cleaned)
@@ -83,7 +95,7 @@ class LoopDictation {
 
     private fun commandTurn(cleaned: String, spoken: Boolean, mediaPlaying: Boolean): Turn {
         val normal = LoopPunct.normal(cleaned)
-        if (LoopPunct.isHelloFullStop(cleaned) || normal == "hello watson" || normal == "hello dr watson") {
+        if (LoopPunct.isHelloFullStop(cleaned) || LoopPunct.normal(cleaned) == "hello watson" || LoopPunct.normal(cleaned) == "hello dr watson") {
             return Turn(Kind.GREET, speak = "Hello. Go ahead.", mode = Mode.COMMAND)
         }
         if (LoopPunct.isResearchAsk(cleaned)) {
@@ -106,7 +118,7 @@ class LoopDictation {
         if (resultsOpen && SearchQuery.isStandaloneOperator(cleaned) && !LoopPunct.hasEndAll(cleaned)) {
             mode = Mode.REFINE
             buffer = LoopPunct.stripTerminators(cleaned)
-            return Turn(Kind.SPEAK, speak = "Go on. Say end all to apply that.", mode = mode)
+            return Turn(Kind.SPEAK, speak = "", mode = mode)
         }
         if (resultsOpen && SearchQuery.isStandaloneOperator(cleaned) && LoopPunct.hasEndAll(cleaned)) {
             return Turn(Kind.REFINE, text = LoopPunct.stripTerminators(cleaned), mode = Mode.COMMAND)
@@ -119,7 +131,7 @@ class LoopDictation {
                 resetTurn()
                 return Turn(Kind.NOTE, text = note, mode = Mode.COMMAND)
             }
-            return Turn(Kind.SPEAK, speak = "Go on. Say end all to save that note.", mode = mode)
+            return Turn(Kind.SPEAK, speak = "", mode = mode)
         }
         val length = lengthPrefix(normal)
         val open = LoopGate.opener(length.rest) ?: if (length.short || length.lengthy) "search" else null
@@ -133,7 +145,7 @@ class LoopDictation {
             }
             mode = Mode.DICTATION
             buffer = body
-            return Turn(Kind.SPEAK, speak = "Go on. Say end all when the question is finished.", mode = mode)
+            return Turn(Kind.SPEAK, speak = "", mode = mode)
         }
         if (preference.isNotBlank() && mode == Mode.COMMAND && !LoopGate.isCommandPhrase(cleaned) && LoopPunct.hasEndAll(cleaned)) {
             return submitSearch(LoopPunct.stripTerminators(cleaned), "search")
@@ -147,11 +159,13 @@ class LoopDictation {
         if (piece.isNotBlank()) buffer = listOf(buffer, piece).filter { it.isNotBlank() }.joinToString(" ")
         return when (mode) {
             Mode.PREFERENCE -> {
-                if (LoopPunct.hasFullStop(cleaned) || LoopPunct.hasEndAll(cleaned)) {
+                if (LoopPunct.hasEndAll(cleaned)) {
+                    submitSearch(buffer.trim(), "search")
+                } else if (LoopPunct.hasFullStop(cleaned)) {
                     preference = buffer.trim()
                     buffer = ""
                     mode = Mode.QUESTION
-                    Turn(Kind.SPEAK, speak = "Locked ${preference.ifBlank { "that" }}. What is your question?", mode = mode, preference = preference)
+                    Turn(Kind.SPEAK, speak = "", mode = mode, preference = preference)
                 } else Turn(Kind.SPEAK, speak = "", mode = mode)
             }
             Mode.QUESTION, Mode.DICTATION -> {

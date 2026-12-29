@@ -89,12 +89,13 @@ class TalkController(
     private var loopBatch = false
     private var lastPlainTopic = ""
     private var suppressScoutSpeak = false
-    private val playlists = uk.pixelinteractor.app.research.PlaylistStore(java.io.File(context.filesDir, "watson_playlists.json"))
+    private val watsonLoop = WatsonLoop(context.filesDir)
+    private val loop = watsonLoop.dictation
+    private val dayResearch = watsonLoop.day
+    private val playlists = watsonLoop.playlists
     private var playlistQueue: List<uk.pixelinteractor.app.research.PlaylistStore.Item> = emptyList()
     private var playlistAt = 0
     private var expectedUntil = 0L
-    private val loop = uk.pixelinteractor.app.scout.LoopDictation()
-    private val dayResearch = DayResearch(context.filesDir)
     private var lastBuilt: uk.pixelinteractor.app.scout.SearchQuery.Built? = null
     private var lastRestrictive = false
     private var shortRetry = false
@@ -179,9 +180,16 @@ class TalkController(
             if (!spoken) speak("I did not hear anything. Talk to Watson and try again.")
             return
         }
-        val cleaned = uk.pixelinteractor.app.scout.LoopClean.clean(text)
-        cancelSerp()
-        if (listMode == "results" && scoutHits.isNotEmpty() && cleaned.split(" ").size <= 4 && !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(cleaned)) {
+        val cleaned = uk.pixelinteractor.app.scout.LoopPunct.commandForm(
+            uk.pixelinteractor.app.scout.LoopClean.clean(text)
+        )
+        syncLoop()
+        if (handleDragon(text, spoken)) return
+        if (listMode == "results" && scoutHits.isNotEmpty() && cleaned.split(" ").size <= 4 &&
+            !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(cleaned) &&
+            !uk.pixelinteractor.app.scout.LoopGate.isCommandPhrase(cleaned) &&
+            uk.pixelinteractor.app.scout.LoopGate.opener(cleaned) == null
+        ) {
             val hit = scoutHits.firstOrNull { it.title.contains(cleaned, true) }
             if (hit != null) {
                 ignoreSearchPages = false
@@ -191,8 +199,7 @@ class TalkController(
                 return
             }
         }
-        if (handleDragon(cleaned, spoken)) return
-        handleLoop(text, spoken)?.let { return }
+        handleLoop(cleaned, spoken)?.let { return }
         val command = TalkCommands.parse(cleaned)
         if (uk.pixelinteractor.app.scout.ScoutRouter.isNavigationUtterance(cleaned) || isAppCommand(command.kind)) {
             if (command.kind != TalkCommands.Kind.PICK) lastClear = false
@@ -244,7 +251,11 @@ class TalkController(
             if (spoken) statusOnly?.invoke("Ignored")
             return spoken
         }
-        val turn = heard.turn
+        val turns = heard.turns.ifEmpty { listOf(heard.turn) }
+        turns.dropLast(1).forEach { early ->
+            if (early.speak.isNotBlank()) speak(early.speak)
+        }
+        val turn = turns.last()
         if (turn.speak.isNotBlank()) speak(turn.speak)
         return when (turn.kind) {
             uk.pixelinteractor.app.scout.LoopDictation.Kind.IGNORE -> true
@@ -316,8 +327,10 @@ class TalkController(
         shortRetry = turn.short && built.restrictive
         currentTopic = built.topic.ifBlank { built.spoken }
         lastPlainTopic = currentTopic
+        loopNews = turn.news
         dayResearch.add("question", currentTopic, built.spoken)
         speak("Searching for ${built.spoken.ifBlank { built.query }}.")
+        cancelSerp()
         scoutPlain(built.query, googleOnly = true)
     }
 
@@ -361,8 +374,7 @@ class TalkController(
         if (lower == "back to research" || (mediaPlaying && lower.startsWith("search"))) {
             mediaPlaying = false
             driver.eval(PageScripts.media("pause")) { }
-            if (lower.startsWith("search")) scout(text)
-            else speak("Back to research. Media paused.")
+            restoreResearch()
             return true
         }
         if (handlePlaylist(text)) return true
@@ -451,22 +463,25 @@ class TalkController(
         val value = text.trim()
         val lower = value.lowercase()
         Regex("""(?i)^(?:create a new playlist called|create playlist)\s+(.+)$""").find(value)?.let {
-            val (playlist, created) = playlists.create(it.groupValues[1].trim())
+            val name = uk.pixelinteractor.app.scout.PlaylistName.clean(it.groupValues[1])
+            val (playlist, created) = playlists.create(name)
             speak(if (created) "Created ${playlist.name}." else "${playlist.name} already exists.")
             return true
         }
-        Regex("""(?i)^(?:add this to|put this in|add this to the)\s+(.+?)(?:\s+playlist)?$""").find(value)?.let {
-            return addCurrentTo(it.groupValues[1].trim())
+        Regex("""(?i)^(?:add this to|put this in|add this to the)\s+(.+)$""").find(value)?.let {
+            return addCurrentTo(uk.pixelinteractor.app.scout.PlaylistName.clean(it.groupValues[1]))
         }
-        Regex("""(?i)^add to\s+(.+?)\s+playlist$""").find(value)?.let {
-            return addCurrentTo(it.groupValues[1].trim())
+        Regex("""(?i)^add to\s+(.+)$""").find(value)?.let {
+            return addCurrentTo(uk.pixelinteractor.app.scout.PlaylistName.clean(it.groupValues[1]))
         }
-        Regex("""(?i)^add\s+(\d+)\s+to(?:\s+my)?\s+(.+?)(?:\s+playlist)?$""").find(value)?.let {
-            val hit = youtubeHits.getOrNull(it.groupValues[1].toInt() - 1)
-            if (hit == null) speak("There is no YouTube result ${it.groupValues[1]}.")
+        Regex("""(?i)^add\s+(\S+)\s+to\s+(.+)$""").find(value)?.let {
+            val number = uk.pixelinteractor.app.scout.PlaylistName.number(it.groupValues[1]) ?: return@let
+            val name = uk.pixelinteractor.app.scout.PlaylistName.clean(it.groupValues[2])
+            val hit = youtubeHits.getOrNull(number - 1)
+            if (hit == null) speak("There is no YouTube result $number.")
             else {
-                playlists.add(it.groupValues[2].trim(), uk.pixelinteractor.app.research.PlaylistStore.Item(hit.title, hit.watchUrl(), hit.id))
-                speak("Added ${hit.title} to ${it.groupValues[2].trim()}.")
+                playlists.add(name, uk.pixelinteractor.app.research.PlaylistStore.Item(hit.title, hit.watchUrl(), hit.id))
+                speak("Added ${hit.title} to $name.")
             }
             return true
         }
@@ -474,20 +489,21 @@ class TalkController(
             speak(playlists.listSpoken())
             return true
         }
-        Regex("""(?i)^(?:play|open)(?:\s+my)?\s+(.+?)\s+playlist$""").find(value)?.let {
-            return playNamedPlaylist(it.groupValues[1].trim())
+        Regex("""(?i)^(?:play|open)\s+(.+)$""").find(value)?.let {
+            if (!lower.contains("playlist") && !it.groupValues[1].lowercase().startsWith("my ")) return@let
+            return playNamedPlaylist(uk.pixelinteractor.app.scout.PlaylistName.clean(it.groupValues[1]))
         }
         Regex("""(?i)^play playlist\s+(.+)$""").find(value)?.let {
-            return playNamedPlaylist(it.groupValues[1].trim())
+            return playNamedPlaylist(uk.pixelinteractor.app.scout.PlaylistName.clean(it.groupValues[1]))
         }
-        Regex("""(?i)^remove this from(?:\s+my)?\s+(.+?)(?:\s+playlist)?$""").find(value)?.let {
-            val name = it.groupValues[1].trim()
+        Regex("""(?i)^remove this from\s+(.+)$""").find(value)?.let {
+            val name = uk.pixelinteractor.app.scout.PlaylistName.clean(it.groupValues[1])
             val url = watchUrl(lastYoutubeUrl)
             speak(if (playlists.remove(name, url)) "Removed from $name." else "That item is not in $name.")
             return true
         }
-        Regex("""(?i)^what(?:'s|s) in(?:\s+my)?\s+(.+?)\s+playlist$""").find(value)?.let {
-            speak(playlists.spokenItems(it.groupValues[1].trim()))
+        Regex("""(?i)^what(?:'s|s) in\s+(.+)$""").find(value)?.let {
+            speak(playlists.spokenItems(uk.pixelinteractor.app.scout.PlaylistName.clean(it.groupValues[1])))
             return true
         }
         return false
@@ -536,9 +552,7 @@ class TalkController(
     }
 
     private fun watchUrl(raw: String): String {
-        val id = uk.pixelinteractor.app.youtube.YouTubeLinks.videoUrl(raw)?.substringAfter("v=")
-            ?: raw.substringAfter("v=", raw).take(11)
-        return if (id.length == 11) "https://www.youtube.com/watch?v=$id" else raw
+        return watsonLoop.watchUrl(raw)
     }
 
     private fun playYoutube(query: String) {
@@ -600,10 +614,7 @@ class TalkController(
     private fun dispatchCommand(command: TalkCommands.Command, text: String) {
         when (command.kind) {
             TalkCommands.Kind.STOP -> {
-                keepReading = false
-                readingPaused = true
-                stopSpeech()
-                speak("Stopped.")
+                interruptReading()
             }
             TalkCommands.Kind.HELP -> speak(helpText())
             TalkCommands.Kind.MORE_RESULTS -> moreResults()
@@ -810,6 +821,10 @@ class TalkController(
                 startLoopItem()
                 return
             }
+            if (loopBatch && loopGroups.isNotEmpty()) {
+                presentCuratorGroups()
+                return
+            }
             loopItems = emptyList()
             loopBatch = false
             speak("Google didn't return results. Say use Mojeek or try again.")
@@ -888,19 +903,7 @@ class TalkController(
                 startLoopItem()
                 return
             }
-            val merged = mutableListOf<ResearchSearch.Hit>()
-            loopGroups.forEach { merged += it.second.take(3) }
-            loopItems = emptyList()
-            loopBatch = false
-            scoutRunning = false
-            ignoreSearchPages = true
-            pendingSiteSerp = false
-            onBusy(false)
-            lastScoutEngine = engine
-            scoutHits = merged
-            scoutOffset = 0
-            scoutAnnounced = true
-            showGroupedPage()
+            presentCuratorGroups()
             return
         }
         scoutRunning = false
@@ -921,7 +924,25 @@ class TalkController(
             lengthyWords = ranked.flatMap { uk.pixelinteractor.app.scout.SearchQuery.meaningful(it.title + " " + it.snippet) }
                 .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(6).toMutableList()
         }
+        rememberResearchPlace()
         showScoutPage()
+    }
+
+    private fun presentCuratorGroups() {
+        val merged = mutableListOf<ResearchSearch.Hit>()
+        loopGroups.forEach { merged += it.second.take(3) }
+        loopItems = emptyList()
+        loopBatch = false
+        scoutRunning = false
+        ignoreSearchPages = true
+        pendingSiteSerp = false
+        onBusy(false)
+        lastScoutEngine = "Google"
+        scoutHits = merged
+        scoutOffset = 0
+        scoutAnnounced = true
+        rememberResearchPlace()
+        showGroupedPage()
     }
 
     private fun showGroupedPage() {
@@ -1420,6 +1441,65 @@ class TalkController(
         speak(lastChunk)
         sectionIndex += 1
         readingPaused = false
+        rememberResearchPlace()
+    }
+
+    fun onSpeechIdle() {
+        if (keepReading && !readingPaused) readSection(1)
+    }
+
+    fun interruptReading() {
+        keepReading = false
+        readingPaused = true
+        stopSpeech()
+        speak("Stopped.")
+    }
+
+    private fun rememberResearchPlace() {
+        watsonLoop.rememberPlace(pageUrl, pageText, sectionIndex, listMode)
+        watsonLoop.scoutHits = scoutHits
+        watsonLoop.resultsOpen = listMode == "results"
+        watsonLoop.pageUrl = pageUrl
+        watsonLoop.pageText = pageText
+        watsonLoop.lastChunk = lastChunk
+        watsonLoop.currentTopic = currentTopic
+    }
+
+    private fun restoreResearch() {
+        ignoreSearchPages = listMode == "results" || scoutHits.isNotEmpty()
+        driver.holdSearchPages(ignoreSearchPages)
+        if (watsonLoop.researchUrl.isNotBlank() && watsonLoop.researchListMode != "results") {
+            pageUrl = watsonLoop.researchUrl
+            pageText = watsonLoop.researchText.ifBlank { pageText }
+            sectionIndex = watsonLoop.researchSection
+            listMode = watsonLoop.researchListMode
+            if (pageUrl.isNotBlank() && pageUrl != driver.last?.url) driver.open(pageUrl)
+            speak(lastChunk.ifBlank { "Back to research." })
+            return
+        }
+        if (scoutHits.isNotEmpty()) {
+            listMode = "results"
+            speak("Back to research.")
+            showScoutPage()
+            return
+        }
+        speak("Back to research.")
+    }
+
+    private fun syncLoop() {
+        watsonLoop.resultsOpen = listMode == "results"
+        watsonLoop.mediaPlaying = mediaPlaying
+        watsonLoop.currentTopic = currentTopic
+        watsonLoop.pageTitle = pageTitle
+        watsonLoop.pageUrl = pageUrl
+        watsonLoop.pageText = pageText
+        watsonLoop.lastChunk = lastChunk
+        watsonLoop.lastYoutubeTitle = lastYoutubeTitle
+        watsonLoop.lastYoutubeUrl = lastYoutubeUrl
+        watsonLoop.lastYoutubeId = lastYoutubeId
+        watsonLoop.youtubeHits = youtubeHits.map { it.title to it.watchUrl() }
+        watsonLoop.scoutHits = scoutHits
+        watsonLoop.lastBuilt = lastBuilt
     }
 
     private fun handleDocuments(lower: String, text: String): Boolean {
@@ -1466,7 +1546,7 @@ class TalkController(
 
     private fun handleLengthy(lower: String, text: String): Boolean {
         if (lower.startsWith("keep ")) {
-            val number = lower.removePrefix("keep ").trim().toIntOrNull()
+            val number = uk.pixelinteractor.app.scout.PlaylistName.number(lower.removePrefix("keep ").trim())
                 ?: return false
             val hit = scoutHits.getOrNull(number - 1)
             if (hit == null) speak("There is no result $number.")

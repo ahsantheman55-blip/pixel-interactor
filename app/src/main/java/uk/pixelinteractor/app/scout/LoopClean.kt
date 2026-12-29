@@ -25,6 +25,12 @@ object LoopClean {
     fun pickAlternative(options: List<String>): String {
         if (options.isEmpty()) return ""
         val ranked = options.map { it.trim() }.filter { it.isNotBlank() }
+        val literal = ranked.firstOrNull { candidate ->
+            Regex("""(?i)\bfull stop\b""").containsMatchIn(candidate) ||
+                Regex("""(?i)\bend all\b""").containsMatchIn(candidate) ||
+                LoopPunct.isCancel(candidate)
+        }
+        if (literal != null) return literal
         return ranked.firstOrNull { candidate ->
             LoopGate.isShortCommand(candidate) ||
                 LoopGate.opener(candidate) != null ||

@@ -96,11 +96,17 @@ class ScoutListenMachine(
     fun onSpeaking(active: Boolean, now: Long): List<Effect> {
         speaking = active
         if (active) {
+            val pendingText = joined()
             clearHeard()
             clearQuoteWait()
             generation += 1
-            return listOf(Effect.Cancel)
+            interruptListen = true
+            val effects = mutableListOf<Effect>()
+            if (dictating && pendingText.isNotBlank()) effects += Effect.Send(pendingText)
+            effects += Effect.Start
+            return effects
         }
+        interruptListen = false
         speechEndedAt = now
         return listOf(Effect.Later(resumeMs))
     }
@@ -134,8 +140,12 @@ class ScoutListenMachine(
         return talkBack
     }
 
+    var interruptListen: Boolean = false
+        private set
+
     fun canStart(now: Long): Boolean {
-        if (speaking || pending) return false
+        if (pending) return false
+        if (speaking && !interruptListen) return false
         if (speechEndedAt > 0 && now - speechEndedAt < resumeMs) return false
         if (talkBack) return false
         if (talkBackQuietAt > 0 && now - talkBackQuietAt < talkBackQuietMs) return false
@@ -292,7 +302,7 @@ class ScoutListenMachine(
         if (!dictating && !quoteClosed && (phase == Phase.LISTENING || phase == Phase.SLEEP) && speechStarted && now - lastSpeechAt >= silenceMs) {
             return finishOrHold(now)
         }
-        if (phase == Phase.LISTENING && !speaking && !pending && lastCallbackAt > 0 && now - lastCallbackAt >= healthMs) {
+        if (phase == Phase.LISTENING && !pending && lastCallbackAt > 0 && now - lastCallbackAt >= healthMs && hardErrors > 0) {
             generation += 1
             lastCallbackAt = now
             return listOf(Effect.Recreate, Effect.Start)

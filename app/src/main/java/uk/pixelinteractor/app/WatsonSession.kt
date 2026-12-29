@@ -153,7 +153,7 @@ object WatsonSession {
         val music = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive
         val quiet = store.snapshot().watsonMode == "quiet" || store.snapshot().watsonMode == "continuous"
         val voiced = if (quiet && music && spoken.length < 220) spoken.substringBefore(". ").ifBlank { spoken } else spoken
-        tts.speakChunks(uk.pixelinteractor.app.speech.SpeechChunks.split(voiced), interrupt)
+        tts.speakChunks(uk.pixelinteractor.app.speech.SpeechChunks.split(voiced, 3500), interrupt)
     }
 
     fun openUrl(context: Context, url: String, spoken: String) {

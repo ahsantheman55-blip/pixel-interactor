@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.runCommand).setOnClickListener { runTyped() }
         findViewById<Button>(R.id.submitRequest).setOnClickListener { talk?.submitRequest() }
         findViewById<Button>(R.id.discardRequest).setOnClickListener { talk?.discardRequest() }
+        findViewById<Button>(R.id.interruptSpeech).setOnClickListener { talk?.interruptReading() }
         typedBox.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO) {
                 runTyped()
@@ -303,13 +304,34 @@ class MainActivity : AppCompatActivity() {
                 if (speaking != lastSpeaking) {
                     lastSpeaking = speaking
                     scoutListen?.speaking(speaking)
+                    if (!speaking) talk?.onSpeechIdle()
                 }
                 status.postDelayed(this, 200)
             }
         })
     }
 
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_HEADSETHOOK ||
+            keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+            keyCode == android.view.KeyEvent.KEYCODE_MEDIA_STOP
+        ) {
+            talk?.interruptReading()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     private fun handleHeard(raw: String) {
+        if (WatsonSession.ready && WatsonSession.tts.speaking) {
+            if (uk.pixelinteractor.app.scout.LoopPunct.isInterrupt(raw) &&
+                !uk.pixelinteractor.app.scout.ScoutListenMachine.matchesLastSpoken(raw, WatsonSession.tts.lastSpoken)
+            ) {
+                talk?.interruptReading()
+                return
+            }
+            if (scoutListen?.machine()?.dictating != true) return
+        }
         val sleep = uk.pixelinteractor.app.scout.ScoutListenMachine.sleepPhrase(raw)
         if (sleep) {
             if (scoutListen?.machine()?.sleeping == true) {

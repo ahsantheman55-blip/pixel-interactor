@@ -129,6 +129,15 @@ object SearchQuery {
             }
         }
 
+        fun takeSite(pattern: Regex, into: MutableList<String>) {
+            val found = pattern.findAll(text).toList()
+            found.asReversed().forEach { match ->
+                val domain = domainOf(match.groupValues[1]) ?: return@forEach
+                into += domain
+                text = text.replaceRange(match.range, " ")
+            }
+        }
+
         take(Regex("""(?i)\b(?:quote|first quote|second quote|third quote|1st quote|2nd quote|3rd quote)\s+(.+?)\s+(?:unquote|end quote|end of quote)\b""")) {
             quotes += it.groupValues[1].trim()
         }
@@ -157,12 +166,9 @@ object SearchQuery {
         take(Regex("""(?i)\b(?:pdf only|only pdfs?|pdf files)\b""")) {
             pdf = true
         }
-        take(Regex("""(?i)\bnot from\s+(.+?)(?=\s+(?:must include|exclude|from|since|before|after|pdf|only|on|not from|context)\b|$)""")) {
-            domainOf(it.groupValues[1])?.let { domain -> notSites += domain }
-        }
-        take(Regex("""(?i)\b(?:only on|from|on)\s+(.+?)(?=\s+(?:must include|exclude|from|since|before|after|pdf|only|on|not from|context)\b|$)""")) {
-            domainOf(it.groupValues[1])?.let { domain -> sites += domain }
-        }
+        takeSite(Regex("""(?i)\bnot from\s+(.+?)(?=\s+(?:must include|exclude|since|before|after|pdf only|only pdf|context)\b|$)"""), notSites)
+        takeSite(Regex("""(?i)\bonly on\s+(.+?)(?=\s+(?:must include|exclude|since|before|after|pdf only|only pdf|context)\b|$)"""), sites)
+        takeSite(Regex("""(?i)\b(?:from|on)\s+((?:project gutenberg|stanford encyclopedia of philosophy|library of congress|internet archive|british library|national archives|nature dot com|[a-z0-9-]+(?:\s+dot\s+[a-z0-9-]+)+|wikipedia|wiki|gutenberg|britannica|bbc|jstor|pubmed|arxiv|rnib|loc|youtube))\b"""), sites)
         take(Regex("""(?i)\bcontext\s+(.+?)(?=\s+(?:must include|exclude|from|since|before|after|pdf|only|on|not from|context)\b|$)""")) {
             context = it.groupValues[1].trim()
         }
@@ -186,6 +192,22 @@ object SearchQuery {
 
     private fun stripQuestionFraming(raw: String): String {
         var text = raw.trim()
+        val leads = listOf(
+            "i want to know about", "i want to know", "i would like to know about", "i would like to know",
+            "tell me about", "please tell me about", "can you tell me about", "how did", "how do", "how does",
+            "what is", "what are", "please", "some"
+        )
+        var changed = true
+        while (changed) {
+            changed = false
+            for (lead in leads) {
+                if (text.equals(lead, true)) return ""
+                if (text.lowercase().startsWith("$lead ")) {
+                    text = text.substring(lead.length).trim()
+                    changed = true
+                }
+            }
+        }
         text = text.replace(Regex("""(?i)^(is|are|was|were)\s+(.+?)\s+(good|bad|useful|true|safe)$"""), "$2")
         text = text.replace(Regex("""(?i)^why\s+(?:is|are|was|were)\s+(.+?)\s+so\s+\w+$"""), "$1")
         text = text.replace(Regex("""(?i)^(?:what|who|where|when|why|how)\s+(?:is|are|was|were|do|does|did)\s+"""), "")

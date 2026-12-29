@@ -124,7 +124,12 @@ class ScoutListenSession(
             onStatus("Ignored")
             return
         }
-        if (!command && ScoutListenMachine.matchesLastSpoken(accepted, lastSpoken())) {
+        if (machine.interruptListen) {
+            if (!LoopPunct.isInterrupt(accepted) || ScoutListenMachine.matchesLastSpoken(accepted, lastSpoken())) {
+                onStatus("Ignored")
+                return
+            }
+        } else if (!command && ScoutListenMachine.matchesLastSpoken(accepted, lastSpoken())) {
             onStatus("Ignored")
             return
         }
@@ -191,6 +196,9 @@ class ScoutListenSession(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            if (Build.VERSION.SDK_INT >= 33) {
+                putExtra(RecognizerIntent.EXTRA_HIDE_PARTIAL_TRAILING_PUNCTUATION, true)
+            }
             if (Build.VERSION.SDK_INT >= 33) {
                 putStringArrayListExtra(
                     RecognizerIntent.EXTRA_BIASING_STRINGS,
