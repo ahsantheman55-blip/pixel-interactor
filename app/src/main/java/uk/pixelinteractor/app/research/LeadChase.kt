@@ -28,6 +28,7 @@ object LeadChase {
     fun rank(query: String, candidates: List<Pair<String, String>>, held: Set<String>): List<Pair<String, String>> {
         return candidates
             .filter { (title, url) -> title.lowercase() !in held && url.lowercase() !in held }
+            .filter { (title, url) -> similarity(query, "$title $url") >= 10 }
             .sortedByDescending { (title, url) -> similarity(query, "$title $url") }
     }
 

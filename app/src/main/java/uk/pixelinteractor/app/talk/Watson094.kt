@@ -13,9 +13,11 @@ import uk.pixelinteractor.app.scout.LoopPunct
 import uk.pixelinteractor.app.scout.PlaylistName
 import java.io.File
 
-class Watson094(dir: File) {
+class Watson094(private val dir: File) {
     val folders = FolderStore(File(dir, "watson_folders.json"))
     val haptic = HapticCue()
+    private val buyFile = File(dir, "watson_saved_buys.json")
+    private val consentFile = File(dir, "watson_consent.json")
     var phoneMode = false
     var curation = false
     var pendingConfirm = ""
@@ -45,6 +47,18 @@ class Watson094(dir: File) {
     var phoneCursor = 0
     var checkedLeads = mutableSetOf<String>()
     var resourceMode = false
+    var leftSideText = ""
+    var rightSideText = ""
+    var lastPhonePackage = ""
+    var lastPhoneCount = -1
+    var sectionUndo: Pair<Int, FolderStore.Item>? = null
+    val announcedPaid = mutableSetOf<String>()
+    var pendingPaywallQuery = ""
+
+    init {
+        loadBuys()
+        loadConsent()
+    }
 
     data class Reply(
         val handled: Boolean,
@@ -60,7 +74,8 @@ class Watson094(dir: File) {
         val rewritten: String = "",
         val playlistVideos: List<String> = emptyList(),
         val collectedLinks: List<String> = emptyList(),
-        val haptic: String = ""
+        val haptic: String = "",
+        val bringWatson: Boolean = false
     )
 
     fun hear(raw: String): Reply {
@@ -78,6 +93,15 @@ class Watson094(dir: File) {
                 return Reply(true, "Left as it is.")
             }
         }
+        if (pendingPaywallQuery.isNotBlank() && (CommandMatch.yes(text) || lower == "yes please" || lower == "go on")) {
+            val query = pendingPaywallQuery
+            pendingPaywallQuery = ""
+            return Reply(true, "Looking for an open copy.", search = query)
+        }
+        if (pendingPaywallQuery.isNotBlank() && (CommandMatch.no(text) || lower == "no thanks" || lower == "not now")) {
+            pendingPaywallQuery = ""
+            return Reply(true, "Staying on this page.")
+        }
         if (pendingConfirm.isNotBlank()) {
             if (CommandMatch.yes(text) || lower == "yes please") {
                 val action = pendingConfirm
@@ -90,6 +114,12 @@ class Watson094(dir: File) {
             }
         }
         if (askCollecting) {
+            if (lower == "stop" || lower == "help" || lower == "back to watson") {
+                askCollecting = false
+                askBuffer = ""
+                if (lower == "back to watson") return Reply(true, "Back in Watson.", stopListening = true, bringWatson = true, haptic = "back")
+                return Reply(false, rewritten = text)
+            }
             if (LoopPunct.isCancel(raw) || lower == "scratch that") {
                 askCollecting = false
                 askBuffer = ""
@@ -103,16 +133,32 @@ class Watson094(dir: File) {
             }
             return Reply(true, "")
         }
-        if (lower == "back to watson") return Reply(true, "Back in Watson.", stopListening = true, haptic = "back")
-        if (lower == "back to the list" || lower == "back to research") return Reply(false, rewritten = text)
-        if (lower == "stop" || lower == "help" || lower == "read" || lower == "keep reading") {
-            if (phoneMode && lower == "stop") {
-                phoneMode = false
-                return Reply(true, "Phone navigation is off.", stopListening = true)
-            }
+        val route = SpokenRoute.decide(raw, SpokenRoute.State(phoneMode, resourceMode, curation, askCollecting))
+        if (lower == "back to watson") {
+            phoneMode = false
+            resourceMode = false
+            return Reply(true, "Back in Watson.", stopListening = true, haptic = "back", bringWatson = true)
+        }
+        if (lower == "back to the list") {
+            resourceMode = true
+            return Reply(true, speakResources(spokenPage()))
+        }
+        if (lower == "back to research") {
+            resourceMode = false
             return Reply(false, rewritten = text)
         }
-        if (legacyCommand(lower)) return Reply(false, rewritten = text)
+        if (lower == "open this in the youtube app") {
+            return Reply(true, "Opening the YouTube app.", openApp = "com.google.android.youtube", keepListening = true)
+        }
+        if (route.owner == "legacy") return Reply(false, rewritten = text)
+        if (phoneMode && !letsWatsonThrough(lower)) return phone(text, lower)
+        if (resourceMode && (lower == "next" || lower == "previous" || lower.startsWith("open ") || lower.startsWith("keep ") || lower == "only pdfs" || lower == "only audio" || lower == "only videos")) {
+            picker(text, lower)?.let { return it }
+        }
+        if (!phoneMode && !resourceMode && !curation && (lower == "stop" || lower == "help" || lower == "read" || lower == "keep reading" || lower == "next" || lower == "previous" || lower == "go back")) {
+            return Reply(false, rewritten = text)
+        }
+        if (legacyCommand(lower) && route.owner != "resource" && route.owner != "phone") return Reply(false, rewritten = text)
         if ((lower == "yes please" || lower == "thats right" || lower == "go on" || lower == "no thanks") && pendingConfirm.isBlank() && pendingGuess.isBlank()) {
             return Reply(false, rewritten = text)
         }
@@ -133,7 +179,7 @@ class Watson094(dir: File) {
             phoneMode = false
             return Reply(true, "Phone navigation is off.", stopListening = true)
         }
-        if (phoneMode) return phone(text, lower)
+        if (phoneMode && !letsWatsonThrough(lower)) return phone(text, lower)
         if (unwrapped != raw && LoopPunct.normal(unwrapped) != LoopPunct.normal(raw)) {
             val inner = hear(unwrapped)
             if (inner.handled) return inner
@@ -146,9 +192,6 @@ class Watson094(dir: File) {
         leads(text, lower)?.let { return it }
         picker(text, lower)?.let { return it }
         buying(lower)?.let { return it }
-        if (lower == "open this in the youtube app") {
-            return Reply(true, "Opening the YouTube app.", openApp = "com.google.android.youtube", keepListening = true)
-        }
         val guess = CommandMatch.best(text, guideCommands)
         if (guess != null && !guess.sure && guess.score >= 60) {
             pendingGuess = guess.command
@@ -168,7 +211,7 @@ class Watson094(dir: File) {
         if (lower.startsWith("add ") && lower.contains("playlist")) return true
         if (lower.startsWith("remove this from")) return true
         if (lower.startsWith("play my ") || lower.startsWith("what's in my ") || lower.startsWith("whats in my ")) return true
-        if (!curation && !phoneMode && (lower.startsWith("open ") || lower.startsWith("keep "))) return true
+        if (!curation && !phoneMode && !resourceMode && (lower.startsWith("open ") || lower.startsWith("keep "))) return true
         if (lower.startsWith("go on ")) return true
         return false
     }
@@ -179,7 +222,8 @@ class Watson094(dir: File) {
         val body = LoopPunct.stripTerminators(question).replace(Regex("""(?i)^ask\s+${app.name}\s*,?\s*"""), "").trim()
         lastPrompt = AiApps.prompt(body.ifBlank { folders.currentFolder()?.question.orEmpty() }, folders.currentFolder()?.items?.map { it.title }.orEmpty())
         folders.open(folders.current.ifBlank { body.take(40).ifBlank { "research" } }, body)
-        return Reply(true, "Asking ${app.name}.", askApp = app.name, prompt = lastPrompt, keepListening = true, haptic = "sent")
+        haptic.speech(System.currentTimeMillis())
+        return Reply(true, "Asking ${app.name}.", askApp = app.name, prompt = lastPrompt, keepListening = true)
     }
 
     private fun ask(raw: String, text: String, lower: String): Reply? {
@@ -189,6 +233,7 @@ class Watson094(dir: File) {
             if (!LoopPunct.hasEndAll(raw) && LoopPunct.normal(raw) != "end all") {
                 askCollecting = true
                 askBuffer = LoopPunct.stripTerminators(raw)
+                haptic.speech(System.currentTimeMillis())
                 return Reply(true, "")
             }
             return finishAsk(raw)
@@ -215,16 +260,21 @@ class Watson094(dir: File) {
         return null
     }
 
-    fun absorbReply(reply: String): String {
-        lastReply = reply
-        if (AiApps.limitReached(reply)) return "That app says a limit has been reached. Say next AI to try the next one."
-        val found = AiApps.parseReply(reply)
+    fun absorbReply(reply: String, clipboardBefore: String = ""): String {
+        val usable = AnswerCapture.usable(reply, lastPrompt, clipboardBefore)
+            ?: return "I did not get a new answer. I will not save the question or an old clipboard."
+        lastReply = usable
+        currentDocText = ""
+        currentDocTitle = ""
+        if (AiApps.limitReached(usable)) return "That app says a limit has been reached. Say next AI to try the next one."
+        val found = AiApps.parseReply(usable)
         val folder = folders.currentFolder() ?: folders.open("research")
         found.forEach { item ->
+            val body = AnswerCapture.itemText(usable, item.title, item.link)
             folders.add(
                 FolderStore.Item(
-                    item.title, item.link, reply, item.source.ifBlank { lastAi }, FolderStore.stamp(),
-                    folder.name, item.title.substringBefore(" ").ifBlank { folder.name }, FolderStore.typeOf(item.link, item.kind), item.label
+                    item.title, item.link, body, item.source.ifBlank { lastAi }, FolderStore.stamp(),
+                    folder.name, AnswerCapture.subjectOf(item.title, body), FolderStore.typeOf(item.link, item.kind), item.label
                 )
             )
         }
@@ -278,7 +328,14 @@ class Watson094(dir: File) {
             rankedView = ranked()
             return Reply(true, "Curation mode. ${speakItems(rankedView.take(5))}")
         }
-        if (!curation && lower !in setOf("what have i got", "next five", "leave curation mode") && !lower.startsWith("show my boxes by ")) return null
+        val curationCommand = lower in setOf(
+            "what have i got", "next five", "leave curation mode", "critical only", "only audio", "only videos",
+            "only documents", "more serious", "shorter ones", "overviews first", "group by topic",
+            "sort these into subjects", "make a playlist from the videos"
+        ) || lower.startsWith("show my boxes by ") || lower.startsWith("why ") || lower.startsWith("drop ") ||
+            lower.startsWith("put ") || (lower.startsWith("keep ") && curation)
+        if (!curation && !curationCommand) return null
+        if (curationCommand) curation = true
         if (lower == "leave curation mode") {
             curation = false
             return Reply(true, "Left curation mode.")
@@ -291,15 +348,15 @@ class Watson094(dir: File) {
         if (lower == "next five") {
             if (rankedView.isEmpty()) rankedView = ranked()
             curationOffset += 5
-            return Reply(true, speakItems(rankedView.drop(curationOffset).take(5)))
+            return Reply(true, speakItems(rankedView.drop(curationOffset).take(5), curationOffset))
         }
-        if (lower == "critical only") return Reply(true, speakItems(ranked(criticalOnly = true)))
-        if (lower == "only audio") return Reply(true, speakItems(ranked(typeOnly = "audio")))
-        if (lower == "only videos") return Reply(true, speakItems(ranked(typeOnly = "video")))
-        if (lower == "only documents") return Reply(true, speakItems(ranked(typeOnly = "document")))
-        if (lower == "more serious") return Reply(true, speakItems(ranked(serious = true)))
-        if (lower == "shorter ones") return Reply(true, speakItems(ranked(shorter = true)))
-        if (lower == "overviews first") return Reply(true, speakItems(ranked(overviews = true)))
+        if (lower == "critical only") return showRanked(ranked(criticalOnly = true))
+        if (lower == "only audio") return showRanked(ranked(typeOnly = "audio"))
+        if (lower == "only videos") return showRanked(ranked(typeOnly = "video"))
+        if (lower == "only documents") return showRanked(ranked(typeOnly = "document"))
+        if (lower == "more serious") return showRanked(ranked(serious = true))
+        if (lower == "shorter ones") return showRanked(ranked(shorter = true))
+        if (lower == "overviews first") return showRanked(ranked(overviews = true))
         if (lower == "group by topic" || lower == "sort these into subjects") {
             val boxes = CurationRank.boxes(ranked(), "subject")
             return Reply(true, boxes.entries.joinToString(". ") { "${it.key}: ${it.value.size}" })
@@ -324,6 +381,7 @@ class Watson094(dir: File) {
             val chosen = rankedView.getOrNull(n - 1)
             val index = folders.currentFolder()?.items?.indexOfFirst { it.title == chosen?.title } ?: (n - 1)
             val item = folders.remove(index)
+            rankedView = rankedView.filter { it.title != item?.title }
             return Reply(true, if (item == null) "There is no item $n." else "Dropped ${item.title}.")
         }
         if (lower.startsWith("put ") && lower.endsWith(" first")) {
@@ -336,7 +394,7 @@ class Watson094(dir: File) {
         }
         if (lower == "make a playlist from the videos") {
             val videos = ranked().filter { it.type == "video" }
-            return Reply(true, if (videos.isEmpty()) "There are no videos in this folder." else "Playlist ready with ${videos.size} videos.", playlistVideos = videos.map { it.link.ifBlank { it.title } })
+            return Reply(true, if (videos.isEmpty()) "There are no videos in this folder." else "Playlist ready with ${videos.size} videos.", playlistVideos = videos.map { "${it.title}\t${it.link.ifBlank { it.title }}" })
         }
         if (lower.startsWith("show my boxes by ")) {
             val by = lower.removePrefix("show my boxes by ").trim()
@@ -347,31 +405,36 @@ class Watson094(dir: File) {
     }
 
     private fun documents(text: String, lower: String): Reply? {
-        val items = folders.currentFolder()?.items.orEmpty()
+        val items = spokenItems()
         Regex("""(?i)^compare\s+(\S+)\s+with\s+(\S+)""").find(text)?.let {
             compareLeft = (PlaylistName.number(it.groupValues[1]) ?: 1) - 1
             compareRight = (PlaylistName.number(it.groupValues[2]) ?: 2) - 1
             val a = itemText(items, it.groupValues[1])
             val b = itemText(items, it.groupValues[2])
+            leftSideText = a
+            rightSideText = b
             val theme = Regex("""(?i)focus on\s+(.+)$""").find(text)?.groupValues?.get(1).orEmpty()
             return Reply(true, DocRules.compare(a, b, LoopPunct.stripTerminators(theme)))
         }
         if (lower.startsWith("how do these two differ")) {
-            return Reply(true, DocRules.compare(itemText(items, "1"), itemText(items, "2")))
+            val left = leftSideText.ifBlank { itemText(items, (compareLeft + 1).toString()) }
+            val right = rightSideText.ifBlank { itemText(items, (compareRight + 1).toString()) }
+            return Reply(true, DocRules.compare(left, right))
         }
         if (lower.startsWith("compare everything on ") || lower.startsWith("compare both sides on ")) {
             val theme = text.substringAfter("on ").trim()
-            val left = items.filterIndexed { i, _ -> i % 2 == 0 }.joinToString("\n") { it.text.ifBlank { it.title } }
-            val right = items.filterIndexed { i, _ -> i % 2 == 1 }.joinToString("\n") { it.text.ifBlank { it.title } }
-            return Reply(true, DocRules.compare(left.ifBlank { itemText(items, "1") }, right.ifBlank { itemText(items, "2") }, theme))
+            if (leftSideText.isBlank() || rightSideText.isBlank()) {
+                return Reply(true, "Compare two items first, then I can compare both sides.")
+            }
+            return Reply(true, DocRules.compare(leftSideText, rightSideText, theme))
         }
         if (lower.startsWith("summarise each side first") || lower.startsWith("summarize each side first")) {
-            val left = itemText(items, (compareLeft + 1).toString())
-            val right = itemText(items, (compareRight + 1).toString())
+            val left = leftSideText.ifBlank { itemText(items, (compareLeft + 1).toString()) }
+            val right = rightSideText.ifBlank { itemText(items, (compareRight + 1).toString()) }
             return Reply(true, "First side: ${left.take(180)}. Second side: ${right.take(180)}. ${DocRules.compare(left, right)}")
         }
-        if (lower.startsWith("where do they agree on ")) return Reply(true, DocRules.agree(itemText(items, (compareLeft + 1).toString()), itemText(items, (compareRight + 1).toString()), text.substringAfter("on ")))
-        if (lower.startsWith("where do they disagree on ")) return Reply(true, DocRules.disagree(itemText(items, (compareLeft + 1).toString()), itemText(items, (compareRight + 1).toString()), text.substringAfter("on ")))
+        if (lower.startsWith("where do they agree on ")) return Reply(true, DocRules.agree(leftSideText.ifBlank { itemText(items, (compareLeft + 1).toString()) }, rightSideText.ifBlank { itemText(items, (compareRight + 1).toString()) }, text.substringAfter("on ")))
+        if (lower.startsWith("where do they disagree on ")) return Reply(true, DocRules.disagree(leftSideText.ifBlank { itemText(items, (compareLeft + 1).toString()) }, rightSideText.ifBlank { itemText(items, (compareRight + 1).toString()) }, text.substringAfter("on ")))
         Regex("""(?i)^cross-reference\s+(\S+)\s+and\s+(\S+)""").find(text)?.let {
             val shared = DocRules.sharedSources(itemText(items, it.groupValues[1]), itemText(items, it.groupValues[2]))
             return Reply(true, if (shared.isEmpty()) "They share no links." else shared.joinToString(". "))
@@ -386,15 +449,23 @@ class Watson094(dir: File) {
         }
         if (lower == "where is this chapter from") {
             val joined = items.lastOrNull { it.title.startsWith("Joined") }?.text.orEmpty()
-            val spoken = DocRules.chapterSource(joined, chapterAt)
-            chapterAt += 1
-            return Reply(true, spoken)
+            return Reply(true, DocRules.chapterSource(joined, chapterAt))
         }
         Regex("""(?i)^add\s+(\S+)\s+to my\s+(.+?)(?:\s+folder)?$""").find(text)?.let {
             val n = PlaylistName.number(it.groupValues[1]) ?: return@let
             val item = items.getOrNull(n - 1) ?: return Reply(true, "There is no item $n.")
             folders.add(item, it.groupValues[2].trim())
             return Reply(true, "Added ${item.title} to ${it.groupValues[2].trim()}.")
+        }
+        if (lower.startsWith("remove the section on ")) {
+            val folder = folders.currentFolder() ?: return Reply(true, "No folder is open.")
+            val topic = text.substringAfter("on ").trim()
+            val current = currentDocument(folder)
+            val index = folder.items.indexOfFirst { it.title == current?.title && it.link == current.link }
+            if (current == null || index < 0) return Reply(true, "There is no current document to edit.")
+            sectionUndo = index to current
+            folders.replaceItem(index, current.copy(text = DocRules.removeSection(current.text.ifBlank { current.title }, topic)))
+            return Reply(true, "Removed the section on $topic from ${current.title}. Say undo to put it back.")
         }
         if (lower.startsWith("remove ") || lower.startsWith("take ") && lower.contains(" out")) {
             val n = PlaylistName.number(lower.replace("remove", "").replace("take", "").replace("out", "").trim())
@@ -403,16 +474,14 @@ class Watson094(dir: File) {
             return Reply(true, if (item == null) "There is nothing to remove." else "Removed ${item.title}. Say undo to put it back.")
         }
         if (lower == "undo") {
+            val edited = sectionUndo
+            if (edited != null) {
+                folders.replaceItem(edited.first, edited.second)
+                sectionUndo = null
+                return Reply(true, "Restored the section.")
+            }
             val item = folders.undo()
             return Reply(true, if (item == null) "There is nothing to undo." else "Restored ${item.title}.")
-        }
-        if (lower.startsWith("remove the section on ")) {
-            val folder = folders.currentFolder() ?: return Reply(true, "No folder is open.")
-            val topic = text.substringAfter("on ").trim()
-            folder.items.forEachIndexed { index, item ->
-                if (item.text.isNotBlank()) folders.replaceItem(index, item.copy(text = DocRules.removeSection(item.text, topic)))
-            }
-            return Reply(true, "Removed the section on $topic.")
         }
         if (lower.startsWith("rename this as ") || lower.startsWith("call this ")) {
             val name = text.substringAfter("as ").substringAfter("this ").trim()
@@ -420,11 +489,19 @@ class Watson094(dir: File) {
             return Reply(true, "Renamed as $name.")
         }
         if (lower == "collect all the links on this page" || lower == "grab all the links") {
-            val links = resourceList.map { it.url }.filter { it.startsWith("http") }
-            links.forEach { url ->
-                folders.add(FolderStore.Item(url, url, url, "page", FolderStore.stamp(), folders.current, folders.current, "article", "other"))
+            val junk = setOf("home", "menu", "privacy", "cookies", "cookie", "terms", "login", "sign in", "contact", "about")
+            val links = resourceList.filter { resource ->
+                resource.url.startsWith("http") && resource.title.length >= 4 && resource.title.lowercase() !in junk
             }
-            return Reply(true, if (links.isEmpty()) "I found no links on this page." else "Collected ${links.size} links.", collectedLinks = links)
+            links.forEach { resource ->
+                folders.add(
+                    FolderStore.Item(
+                        resource.title, resource.url, resource.title, "page", FolderStore.stamp(),
+                        folders.current, AnswerCapture.subjectOf(resource.title, resource.title), resource.kind, "other"
+                    )
+                )
+            }
+            return Reply(true, if (links.isEmpty()) "I found no links on this page." else "Collected ${links.size} links.", collectedLinks = links.map { it.url })
         }
         if (lower.startsWith("trace the references in ")) {
             val n = PlaylistName.number(LoopPunct.normal(text.substringAfter("in "))) ?: 1
@@ -441,7 +518,8 @@ class Watson094(dir: File) {
             val item = if (lower.startsWith("follow lead ")) {
                 folder?.items?.getOrNull((PlaylistName.number(lower.removePrefix("follow lead ").trim()) ?: 1) - 1)
             } else folder?.items?.lastOrNull()
-            val source = currentDocText.ifBlank { item?.text?.ifBlank { item.title } ?: folder?.question.orEmpty() }
+            val source = if (lower.startsWith("follow lead ")) item?.text?.ifBlank { item.title }.orEmpty()
+            else currentDocText.ifBlank { item?.text?.ifBlank { item.title } ?: folder?.question.orEmpty() }
             val keys = LeadChase.keywords(source)
             lastLeadQuery = keys.joinToString(" ")
             folders.setLeads((folder?.leads.orEmpty() + keys).distinct())
@@ -474,46 +552,86 @@ class Watson094(dir: File) {
             val name = text.removePrefix("go to website ").substringBefore(" for ").trim()
             val topic = if (text.contains(" for ")) text.substringAfter(" for ").trim() else ""
             val query = listOf(name, topic).filter { it.isNotBlank() }.joinToString(" ")
-            return Reply(true, "Opening $name.", openUrl = "https://www.google.com/search?q=${java.net.URLEncoder.encode(query, "UTF-8")}")
+            val site = uk.pixelinteractor.app.scout.ScoutSites.find(name).firstOrNull()?.domain
+            val url = when {
+                site != null && topic.isBlank() -> "https://$site"
+                site != null -> "https://www.google.com/search?q=${java.net.URLEncoder.encode("site:$site $topic", "UTF-8")}"
+                else -> "https://www.google.com/search?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
+            }
+            return Reply(true, "Opening $name.", openUrl = url)
         }
         if (lower == "what's here" || lower == "whats here" || lower == "resources") {
             resourceMode = true
             resourceOffset = 0
-            return Reply(true, ResourcePick.counts(resourceList) + " " + speakResources(resourceList.take(5)))
+            resourceView = resourceList
+            return Reply(true, ResourcePick.counts(resourceList) + " " + speakResources(spokenPage()))
         }
         if (resourceMode && lower == "next") {
             resourceOffset += 5
-            return Reply(true, speakResources(resourceList.drop(resourceOffset).take(5)))
+            return Reply(true, speakResources(spokenPage()))
+        }
+        if (resourceMode && lower == "previous") {
+            resourceOffset = (resourceOffset - 5).coerceAtLeast(0)
+            return Reply(true, speakResources(spokenPage()))
         }
         if (resourceMode && lower.startsWith("keep ")) {
             val n = PlaylistName.number(lower.removePrefix("keep ").trim())
-            val hit = n?.let { resourceList.getOrNull(it - 1) }
+            val hit = n?.let { spokenResources().getOrNull(it - 1) }
             if (hit != null) {
                 folders.add(FolderStore.Item(hit.title, hit.url, hit.title, "page", FolderStore.stamp(), folders.current, folders.current, hit.kind, "other"))
                 return Reply(true, "Kept ${hit.title}.")
             }
         }
-        if (lower == "only pdfs") return Reply(true, speakResources(ResourcePick.filter(resourceList, "document")))
-        if (lower == "only audio" && resourceList.isNotEmpty()) return Reply(true, speakResources(ResourcePick.filter(resourceList, "audio")))
-        if (lower == "only videos" && resourceList.isNotEmpty() && !curation) return Reply(true, speakResources(ResourcePick.filter(resourceList, "video")))
-        if (lower == "back to the list") return Reply(true, speakResources(resourceList.drop(resourceOffset).take(5)))
-        if (lower.startsWith("open ") && resourceList.isNotEmpty()) {
+        if (lower == "only pdfs") {
+            resourceMode = true
+            resourceOffset = 0
+            resourceView = ResourcePick.filter(resourceList, "document")
+            return Reply(true, speakResources(spokenPage()))
+        }
+        if (lower == "only audio" && resourceList.isNotEmpty()) {
+            resourceMode = true
+            resourceOffset = 0
+            resourceView = ResourcePick.filter(resourceList, "audio")
+            return Reply(true, speakResources(spokenPage()))
+        }
+        if (lower == "only videos" && resourceList.isNotEmpty() && !curation) {
+            resourceMode = true
+            resourceOffset = 0
+            resourceView = ResourcePick.filter(resourceList, "video")
+            return Reply(true, speakResources(spokenPage()))
+        }
+        if (lower == "back to the list") return Reply(true, speakResources(spokenPage()))
+        if (lower.startsWith("open ") && (resourceMode || resourceList.isNotEmpty())) {
             val words = text.removePrefix("open ").trim()
             val number = PlaylistName.number(words)
-            val hit = if (number != null) resourceList.getOrNull(number - 1) else ResourcePick.matchTitle(resourceList, words).singleOrNull()
-            if (hit != null) return Reply(true, "Opening ${hit.title}.", openUrl = hit.url)
+            val pool = spokenResources()
+            val hit = if (number != null) pool.getOrNull(number - 1) else ResourcePick.matchTitle(pool, words).singleOrNull()
+            if (hit != null) {
+                resourceMode = false
+                return Reply(true, "Opening ${hit.title}.", openUrl = hit.url)
+            }
         }
         return null
     }
 
     private fun buying(lower: String): Reply? {
-        if (lower == "buy this") return Reply(true, "Opening the purchase page. You confirm the payment yourself.", openUrl = lastPurchaseUrl)
+        if (lower == "buy this") {
+            if (lastPurchaseUrl.isBlank()) return Reply(true, "There is no purchase page open.")
+            return Reply(true, "Opening the purchase page. You confirm the payment yourself.", openUrl = lastPurchaseUrl)
+        }
         if (lower == "save for later") {
-            if (lastPaidTitle.isNotBlank()) savedBuys += lastPaidTitle
+            val title = lastPaidTitle.substringAfter("paid").ifBlank { lastPaidTitle }.ifBlank { currentDocTitle }
+            if (title.isNotBlank() && title !in savedBuys) savedBuys += title
+            saveBuys()
             return Reply(true, "Saved for later.")
         }
         if (lower == "not now") return Reply(true, "Carrying on.")
         if (lower == "show my saved list") return Reply(true, if (savedBuys.isEmpty()) "Your saved list is empty." else savedBuys.joinToString(", "))
+        if (lower == "yes please" && pendingPaywallQuery.isNotBlank()) {
+            val query = pendingPaywallQuery
+            pendingPaywallQuery = ""
+            return Reply(true, "Looking for an open copy.", search = query)
+        }
         return null
     }
 
@@ -538,19 +656,83 @@ class Watson094(dir: File) {
         criticalOnly, typeOnly, serious, shorter, overviews
     )
 
-    private fun speakItems(items: List<FolderStore.Item>): String {
+    private fun showRanked(items: List<FolderStore.Item>): Reply {
+        rankedView = items
+        curationOffset = 0
+        return Reply(true, speakItems(items.take(5)))
+    }
+
+    private fun spokenResources(): List<uk.pixelinteractor.app.research.ResourcePick.Resource> =
+        resourceView.ifEmpty { resourceList }
+
+    private fun spokenPage(): List<ResourcePick.Resource> =
+        spokenResources().drop(resourceOffset).take(5)
+
+    private fun spokenItems(): List<FolderStore.Item> =
+        if (curation && rankedView.isNotEmpty()) rankedView else folders.currentFolder()?.items.orEmpty()
+
+    private fun currentDocument(folder: FolderStore.Folder): FolderStore.Item? {
+        if (currentDocTitle.isNotBlank()) {
+            folder.items.lastOrNull { it.title == currentDocTitle }?.let { return it }
+        }
+        return folder.items.lastOrNull()
+    }
+
+    private fun letsWatsonThrough(lower: String): Boolean {
+        if (lower.startsWith("ask ") || lower == "bring this back" || lower.startsWith("follow ") || lower == "next lead" || lower == "another go") return true
+        if (lower in setOf("help", "stop", "back to watson", "end phone navigation", "phone navigation")) return true
+        if (lower.startsWith("take this to ") || lower.startsWith("check this with ") || lower == "next ai") return true
+        return false
+    }
+
+    private fun isPhoneCommand(lower: String): Boolean {
+        if (lower in setOf(
+                "next", "previous", "go back", "go home", "next control", "previous control",
+                "what is this", "where am i", "list controls", "tap", "scroll down", "scroll up"
+            )
+        ) return true
+        return lower.startsWith("open ") || lower.startsWith("tap ") || lower.startsWith("type ")
+    }
+
+    fun rememberConsent(host: String, choice: String) {
+        if (host.isBlank()) return
+        consentBySite[host] = choice
+        consentFile.writeText(consentBySite.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+    }
+
+    private fun loadBuys() {
+        if (!buyFile.exists()) return
+        savedBuys.clear()
+        savedBuys += buyFile.readLines().map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    private fun saveBuys() {
+        buyFile.writeText(savedBuys.joinToString("\n"))
+    }
+
+    private fun loadConsent() {
+        if (!consentFile.exists()) return
+        consentFile.readLines().forEach { line ->
+            val parts = line.split("\t")
+            if (parts.size == 2) consentBySite[parts[0]] = parts[1]
+        }
+    }
+
+    var resourceView: List<uk.pixelinteractor.app.research.ResourcePick.Resource> = emptyList()
+
+    private fun speakItems(items: List<FolderStore.Item>, start: Int = 0): String {
         if (items.isEmpty()) return "This folder is empty."
-        return items.mapIndexed { i, item -> "${i + 1}. ${item.title}, ${item.type}, ${item.label}" }.joinToString(". ")
+        return items.mapIndexed { i, item -> "${start + i + 1}. ${item.title}, ${item.type}, ${item.label}" }.joinToString(". ")
     }
 
     private fun speakResources(items: List<ResourcePick.Resource>): String {
         if (items.isEmpty()) return "There is nothing of that kind here."
-        return items.take(5).mapIndexed { i, item -> "${i + 1}. ${item.title}, ${item.kind}" }.joinToString(". ")
+        return items.take(5).mapIndexed { i, item -> "${resourceOffset + i + 1}. ${item.title}, ${item.kind}" }.joinToString(". ")
     }
 
     private fun itemText(items: List<FolderStore.Item>, token: String): String {
         val n = PlaylistName.number(token) ?: return ""
-        val item = items.getOrNull(n - 1) ?: return ""
+        val item = spokenItems().getOrNull(n - 1) ?: items.getOrNull(n - 1) ?: return ""
         return item.text.ifBlank { item.title }
     }
 }

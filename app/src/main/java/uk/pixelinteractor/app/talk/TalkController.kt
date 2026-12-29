@@ -97,7 +97,10 @@ class TalkController(
         private set
     var onKeepListening: ((Boolean) -> Unit)? = null
     var launchApp: ((String) -> Boolean)? = null
-    var bringWatson: (() -> Unit)? = null
+    var bringWatson: (() -> Boolean)? = null
+    private var clipboardBefore = ""
+    private var replyBaseline = ""
+    private var lastPhonePackage = ""
     var clipboard: ((String) -> Unit)? = null
     var readClipboard: (() -> String)? = null
     var onHaptic: ((String) -> Unit)? = null
@@ -180,21 +183,30 @@ class TalkController(
         }
         maybeFetchGutenberg(snapshot.url)
         val host = hostOf(snapshot.url)
-        driver.eval(WebBlockers.clearScript(extra.consentBySite[host] ?: extra.consentChoice)) { }
+        driver.eval(WebBlockers.clearScript(extra.consentBySite[host] ?: extra.consentChoice)) { raw ->
+            val clicked = raw.orEmpty().lowercase()
+            val choice = when {
+                clicked.contains("accept") -> "accept"
+                clicked.contains("reject") || clicked.contains("deny") -> "reject"
+                else -> ""
+            }
+            if (choice.isNotBlank()) extra.rememberConsent(host, choice)
+        }
         extra.currentDocText = snapshot.text
         extra.currentDocTitle = snapshot.title
         WebBlockers.inspect(snapshot.url, snapshot.title, snapshot.text)?.let { report ->
             val key = report.kind + snapshot.url
-            if (report.kind != "paid" || extra.lastPaidTitle != key) {
+            if (key !in extra.announcedPaid) {
+                extra.announcedPaid += key
                 if (report.kind == "paid") {
-                    extra.lastPaidTitle = key
+                    extra.lastPaidTitle = snapshot.title.ifBlank { report.price }
                     extra.lastPurchaseUrl = snapshot.url
                 }
-                speak(report.spoken)
                 if (report.kind == "paywall") {
-                    val built = uk.pixelinteractor.app.scout.SearchQuery.build(snapshot.title.ifBlank { currentTopic })
-                    lastBuilt = built
-                    scoutPlain(built.query, googleOnly = true)
+                    extra.pendingPaywallQuery = snapshot.title.ifBlank { currentTopic }
+                    speak(report.spoken + " Say yes please to look for an open copy, or no thanks to stay here.")
+                } else {
+                    speak(report.spoken)
                 }
             }
         }
@@ -212,11 +224,11 @@ class TalkController(
     }
 
     fun tickHaptics(now: Long) {
-        if (!loop.dictating()) return
+        val dictating = loop.dictating() || extra.askCollecting
+        if (!dictating) return
         when (extra.haptic.tick(now, true)) {
             "pulse" -> onHaptic?.invoke("pulse")
             "send" -> {
-                onHaptic?.invoke("sent")
                 if (extra.askCollecting) hear("end all", spoken = false) else submitRequest()
             }
         }
@@ -224,9 +236,12 @@ class TalkController(
 
     private fun WatsonSessionReady(): Boolean = true
 
-    fun noteSpeech(now: Long) = extra.haptic.speech(now)
+    fun noteSpeech(now: Long) {
+        if (extra.haptic.speech(now)) onHaptic?.invoke("tick")
+    }
 
     fun onShake() {
+        if (!(loop.dictating() || extra.askCollecting)) return
         if (extra.haptic.shake(System.currentTimeMillis())) onHaptic?.invoke("tick")
     }
 
@@ -242,12 +257,12 @@ class TalkController(
             if (!spoken) speak("I did not hear anything. Talk to Watson and try again.")
             return
         }
-        val rewritten = uk.pixelinteractor.app.research.CommandMatch.unwrap(text)
-        val cleaned = uk.pixelinteractor.app.scout.LoopPunct.commandForm(
-            uk.pixelinteractor.app.scout.LoopClean.clean(rewritten)
-        )
+        val prepared = TalkEntry.prepare(text)
+        val rewritten = prepared.rewritten
+        val cleaned = uk.pixelinteractor.app.scout.LoopPunct.commandForm(prepared.cleaned)
         syncLoop()
-        if (handle094(rewritten)) return
+        SpokenRoute.decide(prepared.cleaned, TalkEntry.stateOf(extra))
+        if (handle094(prepared.cleaned)) return
         if (handleDragon(rewritten, spoken)) return
         if (listMode == "results" && scoutHits.isNotEmpty() && cleaned.split(" ").size <= 4 &&
             !uk.pixelinteractor.app.scout.LoopGate.isShortCommand(cleaned) &&
@@ -303,7 +318,7 @@ class TalkController(
     }
 
     private fun handle094(cleaned: String): Boolean {
-        val reply = extra.hear(cleaned)
+        val reply = TalkEntry.hear094(extra, cleaned)
         if (!reply.handled) return false
         if (reply.keepListening) {
             keepListening = true
@@ -319,8 +334,8 @@ class TalkController(
             return true
         }
         if (reply.speak.isNotBlank()) speak(reply.speak)
-        if (reply.prompt.isNotBlank()) clipboard?.invoke(reply.prompt)
         if (reply.askApp.isNotBlank()) relayAi(reply.askApp, reply.prompt)
+        if (reply.bringWatson) returnToWatson()
         if (reply.bringBack) bringBackReply()
         if (reply.openUrl.isNotBlank()) {
             ignoreSearchPages = false
@@ -337,8 +352,10 @@ class TalkController(
             scoutPlain(built.query, googleOnly = true)
         }
         if (reply.playlistVideos.isNotEmpty()) {
-            reply.playlistVideos.forEachIndexed { index, url ->
-                playlists.add("Videos", uk.pixelinteractor.app.research.PlaylistStore.Item("Video ${index + 1}", url, url))
+            reply.playlistVideos.forEach { packed ->
+                val title = packed.substringBefore("\t").ifBlank { packed }
+                val url = packed.substringAfter("\t", packed)
+                playlists.add("Videos", uk.pixelinteractor.app.research.PlaylistStore.Item(title, url, url))
             }
         }
         return true
@@ -352,7 +369,7 @@ class TalkController(
             (folder.seen + folder.items.map { it.link } + folder.items.map { it.title }).map { it.lowercase() }.toSet()
         }.orEmpty()
         val ranked = uk.pixelinteractor.app.research.LeadChase.rank(
-            extra.currentDocText.ifBlank { pendingLeadQuery },
+            extra.lastLeadQuery.ifBlank { pendingLeadQuery },
             hits.map { it.title to it.url },
             held
         )
@@ -391,49 +408,81 @@ class TalkController(
     private fun waitForApp(appName: String, pkg: String, prompt: String, attempt: Int) {
         main.postDelayed({
             val service = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance
-            val front = service?.foregroundPackage.orEmpty()
-            if (service == null || front != pkg) {
-                if (attempt < 8) waitForApp(appName, pkg, prompt, attempt + 1)
-                else speak("I could not get $appName in front. The prompt is ready to paste. Say bring this back after you send it.")
+            val front = RelayPlan.frontPackage(service?.activeWindowPackage().orEmpty(), service?.foregroundPackage.orEmpty())
+            if (service == null || !RelayPlan.stillInApp(front, pkg)) {
+                if (attempt < 10) waitForApp(appName, pkg, prompt, attempt + 1)
+                else {
+                    clipboard?.invoke(prompt)
+                    speak("I could not get $appName in front. The prompt is on the clipboard. Say bring this back after you send it.")
+                }
                 return@postDelayed
             }
             val box = service.nodes().firstOrNull { node ->
-                node.editable && !node.password && node.node.packageName?.toString() == pkg
+                node.editable && !node.password && (node.node.packageName?.toString() == pkg || RelayPlan.isKeyboard(node.node.packageName?.toString().orEmpty()))
             }
             if (box == null) {
-                speak("I found $appName but not its input. The prompt is ready to paste.")
+                if (attempt < 12) waitForApp(appName, pkg, prompt, attempt + 1)
+                else {
+                    clipboard?.invoke(prompt)
+                    speak("I found $appName but not its input. The prompt is on the clipboard.")
+                }
                 return@postDelayed
             }
             val args = android.os.Bundle()
             args.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, prompt)
             val set = box.node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             if (!set) {
-                speak("I could not put the prompt into $appName.")
+                if (attempt < 12) waitForApp(appName, pkg, prompt, attempt + 1)
+                else speak("I could not put the prompt into $appName.")
                 return@postDelayed
             }
-            val send = service.nodes().firstOrNull { it.clickable && (it.label.contains("send", true) || it.label.contains("submit", true)) }
-            val clicked = send?.node?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
-            if (!clicked) {
-                speak("The prompt is in $appName, but I could not press send.")
-                return@postDelayed
-            }
-            speak("Sent to $appName.")
-            watchReply(appName, pkg, "", 0)
+            waitForSend(appName, pkg, prompt, 0)
         }, 700)
     }
 
-    private fun watchReply(appName: String, pkg: String, previous: String, stable: Int) {
+    private fun waitForSend(appName: String, pkg: String, prompt: String, attempt: Int) {
+        main.postDelayed({
+            val service = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance
+            if (service == null) {
+                speak("Watson accessibility is off.")
+                return@postDelayed
+            }
+            val send = service.nodes().firstOrNull { RelayPlan.sendLabel(it.label) }
+            val target = send?.let { uk.pixelinteractor.app.a11y.NodeWalker.clickableSelfOrParent(it.node) }
+            val clicked = target?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+            if (!clicked) {
+                if (attempt < 8) waitForSend(appName, pkg, prompt, attempt + 1)
+                else {
+                    clipboard?.invoke(prompt)
+                    speak("The prompt is in $appName, but I could not press send. The prompt is on the clipboard.")
+                }
+                return@postDelayed
+            }
+            onHaptic?.invoke("sent")
+            speak("Sent to $appName.")
+            replyBaseline = service.nodes().filter { !it.password }.map { it.label }.filter { it.length > 20 }.joinToString("\n")
+            watchReply(appName, pkg, "", 0, 0)
+        }, 500)
+    }
+
+    private fun watchReply(appName: String, pkg: String, previous: String, stable: Int, attempts: Int) {
         main.postDelayed({
             val service = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance ?: return@postDelayed
-            if (service.foregroundPackage != pkg) return@postDelayed
+            val front = RelayPlan.frontPackage(service.activeWindowPackage(), service.foregroundPackage)
             val visible = service.nodes().filter { !it.password }.map { it.label }.filter { it.length > 20 }.joinToString("\n")
-            if (visible.isNotBlank() && visible == previous && stable >= 2) {
-                extra.lastReply = visible
+            val nextStable = if (visible == previous) stable + 1 else 0
+            val decision = RelayPlan.watch(visible, previous.ifBlank { visible }, extra.lastPrompt, replyBaseline, nextStable, attempts, RelayPlan.stillInApp(front, pkg))
+            if (decision.announce) {
+                extra.lastReply = AnswerCapture.usable(visible, extra.lastPrompt, "") ?: visible
                 onHaptic?.invoke("answer")
                 speak("The $appName answer is ready. Say bring this back.")
                 return@postDelayed
             }
-            if (stable < 12) watchReply(appName, pkg, visible, if (visible == previous) stable + 1 else 0)
+            if (decision.giveUp) {
+                speak(decision.spoken)
+                return@postDelayed
+            }
+            watchReply(appName, pkg, visible, nextStable, attempts + 1)
         }, 1500)
     }
 
@@ -443,23 +492,54 @@ class TalkController(
             speak("Watson accessibility is off. Copy the answer, then say bring this back.")
             return
         }
-        val copy = service.nodes().firstOrNull { it.label.contains("copy", true) }
-        copy?.node?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+        clipboardBefore = readClipboard?.invoke().orEmpty()
+        val labels = service.nodes().map { it.label }
+        val copyAt = RelayPlan.copyIndex(labels)
+        if (copyAt >= 0) {
+            val copy = service.nodes().getOrNull(copyAt)
+            val target = copy?.let { uk.pixelinteractor.app.a11y.NodeWalker.clickableSelfOrParent(it.node) }
+            target?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+        }
         val visible = service.nodes().filter { !it.password }.map { it.label }.filter { it.length > 20 }.joinToString("\n")
-        bringWatson?.invoke()
+        if (!returnToWatson()) return
+        readAnswer(visible, 0)
+    }
+
+    private fun readAnswer(visible: String, attempt: Int) {
         main.postDelayed({
             val clip = readClipboard?.invoke().orEmpty()
-            val reply = clip.ifBlank { visible }.ifBlank { extra.lastReply }
-            speak(extra.absorbReply(reply))
+            val chosen = RelayPlan.chooseAnswer(clip, visible, extra.lastReply, extra.lastPrompt, clipboardBefore)
+            if (chosen == null && attempt < 5) {
+                readAnswer(visible, attempt + 1)
+                return@postDelayed
+            }
+            if (chosen == null) {
+                speak("I did not get a new answer. I will not save the question or an old clipboard.")
+                return@postDelayed
+            }
+            speak(extra.absorbReply(chosen, clipboardBefore))
             onHaptic?.invoke("back")
-        }, 600)
+        }, 400)
+    }
+
+    private fun returnToWatson(): Boolean {
+        val launched = bringWatson?.invoke() == true ||
+            uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance?.bringWatson() == true
+        if (!launched) speak("I could not bring Watson forward. Open Watson from the notification or the home screen.")
+        return launched
     }
 
     private fun runPhone(command: String): String {
         val service = uk.pixelinteractor.app.a11y.WatsonAccessibilityService.instance
             ?: return "Watson accessibility is off. Turn it on in accessibility settings."
         val lower = command.lowercase()
-        val nodes = service.nodes().filter { !it.password }
+        val nodes = service.nodes().filter { !it.password && (it.clickable || it.editable || it.label.isNotBlank()) }
+        val front = RelayPlan.frontPackage(service.activeWindowPackage(), service.foregroundPackage)
+        if (front != lastPhonePackage || nodes.size != extra.lastPhoneCount) {
+            extra.phoneCursor = 0
+            lastPhonePackage = front
+            extra.lastPhoneCount = nodes.size
+        }
         if (lower.startsWith("open ")) {
             val name = command.removePrefix("open ").trim()
             val apps = context.packageManager.getInstalledApplications(0)
@@ -510,6 +590,10 @@ class TalkController(
         if (lower == "tap" || lower.startsWith("tap ")) {
             val name = command.removePrefix("tap").trim()
             val target = if (name.isBlank()) nodes.getOrNull(extra.phoneCursor)?.label.orEmpty() else name
+            if (uk.pixelinteractor.app.research.PhoneNav.needsConfirm(target) && extra.pendingConfirm.isBlank()) {
+                extra.pendingConfirm = "tap $target"
+                return "This would tap $target. Say yes please to go ahead, or no thanks."
+            }
             return service.tapNamed(target, false)
         }
         if (lower.startsWith("type ")) {
@@ -1103,6 +1187,7 @@ class TalkController(
                 return
             }
             scoutRunning = false
+            pendingLeadQuery = ""
             onBusy(false)
             if (loopBatch && loopIndex + 1 < loopItems.size) {
                 loopIndex += 1
@@ -1115,6 +1200,7 @@ class TalkController(
             }
             loopItems = emptyList()
             loopBatch = false
+            pendingLeadQuery = ""
             speak("Google didn't return results. The search page showed: ${driver.lastSerpShown.ifBlank { "no result titles" }}. Say use Mojeek or try again.")
             return
         }
@@ -1549,6 +1635,7 @@ class TalkController(
                 listMode = "results"
                 speak(spokenResults(results) + " Say a number to open it.")
             } else {
+                pendingLeadQuery = ""
                 speak("No results came back for $query.")
             }
             return
@@ -1580,7 +1667,7 @@ class TalkController(
         }
         if (pendingScoutSerp) {
             val engine = scoutChain.getOrNull(scoutChainIndex) ?: "Google"
-            val curated = uk.pixelinteractor.app.scout.ScoutSearch.rankAndFilter(webHits, scoutPlainQuery, pendingFilters, rules)
+            val curated = uk.pixelinteractor.app.scout.ScoutSearch.rankAndFilter(webHits, scoutPlainQuery, pendingFilters, rules, dedupeByUrl = true)
             if (curated.isEmpty()) {
                 if (pendingFilters.mustExclude.isNotEmpty()) {
                     scoutRunning = false
@@ -2171,6 +2258,17 @@ class TalkController(
         val title = currentTopic.ifBlank { pageTitle.ifBlank { "Saved page" } }
         speak("Saved this page. You now have ${notes.add(title, pageUrl, pageText)} notes.")
         dayResearch.add("page", title, pageText, pageUrl)
+        extra.folders.add(
+            uk.pixelinteractor.app.research.FolderStore.Item(
+                title, pageUrl, pageText, hostOf(pageUrl).ifBlank { "page" },
+                uk.pixelinteractor.app.research.FolderStore.stamp(), extra.folders.current,
+                AnswerCapture.subjectOf(title, pageText),
+                uk.pixelinteractor.app.research.FolderStore.typeOf(pageUrl, pageText),
+                uk.pixelinteractor.app.research.FolderStore.labelOf(pageText)
+            )
+        )
+        extra.currentDocText = pageText
+        extra.currentDocTitle = title
     }
 
     private fun remember(text: String) {

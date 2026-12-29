@@ -22,7 +22,8 @@ class ScoutListenSession(
     private val onStatus: (String) -> Unit,
     private val onHaptic: () -> Unit,
     private val lastSpoken: () -> String,
-    private val commandOrTrigger: (String) -> Boolean
+    private val commandOrTrigger: (String) -> Boolean,
+    private val onPartial: (String) -> Unit = {}
 ) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -357,6 +358,7 @@ class ScoutListenSession(
             if (!live() || now() < beepQuietUntil) return
             val options = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
             val heard = LoopClean.pickAlternative(options)
+            if (heard.isNotBlank()) onPartial(heard)
             dispatch(machine.onPartial(heard, now(), machine.generation))
         }
 

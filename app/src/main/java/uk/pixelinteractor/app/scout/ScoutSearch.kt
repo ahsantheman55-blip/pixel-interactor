@@ -69,7 +69,10 @@ object ScoutSearch {
             val hay = "${hit.title} ${hit.snippet} ${hit.url}".lowercase()
             val includeBoost = filters.mustInclude.count { hay.contains(it.lowercase().trim('"')) } * 20
             includeBoost + relevanceQuery(query).lowercase().split(Regex("\\s+")).count { it.length >= 4 && hay.contains(it) }
-        }.distinctBy { if (dedupeByUrl) it.url else hostOf(it.url).ifBlank { it.url } }
+        }.distinctBy { hit ->
+            val host = hostOf(hit.url)
+            if (dedupeByUrl || hit.url.contains("/goto") || host.contains("google.")) hit.url else host.ifBlank { hit.url }
+        }
         val curated = filterScout(ranked, filters, rules)
         val explicitExclude = filters.mustExclude.isNotEmpty()
         return if (curated.isEmpty() && !explicitExclude) ranked.take(15) else curated

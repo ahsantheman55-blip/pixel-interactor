@@ -77,10 +77,11 @@ class WatsonAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         event.packageName?.toString()?.let { pkg ->
-            if (pkg.isNotBlank() && pkg != foregroundPackage) {
+            if (pkg.isBlank() || uk.pixelinteractor.app.talk.RelayPlan.isKeyboard(pkg)) return@let
+            if (pkg != foregroundPackage) {
                 foregroundPackage = pkg
                 onAppChanged?.invoke(pkg)
-            } else if (pkg.isNotBlank()) {
+            } else {
                 foregroundPackage = pkg
             }
         }
@@ -114,6 +115,19 @@ class WatsonAccessibilityService : AccessibilityService() {
     fun root(): AccessibilityNodeInfo? = rootInActiveWindow
 
     fun nodes(): List<ScreenNode> = NodeWalker.walk(root())
+
+    fun activeWindowPackage(): String = root()?.packageName?.toString().orEmpty()
+
+    fun bringWatson(): Boolean {
+        return try {
+            val intent = Intent(this, uk.pixelinteractor.app.MainActivity::class.java)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun performGlobal(action: Int): Boolean = performGlobalAction(action)
 

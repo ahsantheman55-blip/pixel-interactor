@@ -44,7 +44,6 @@ class MainActivity : AppCompatActivity() {
         shake = uk.pixelinteractor.app.haptic.ShakeDetector(this) {
             runOnUiThread {
                 talk?.onShake()
-                if (WatsonSession.ready) WatsonSession.haptics.stillListening()
             }
         }
         val typedBox = findViewById<EditText>(R.id.typedCommand)
@@ -154,7 +153,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         WatsonSession.watsonInForeground = false
         if (!WatsonSession.keepListening && talk?.keepListening != true) scoutListen?.pause()
-        shake?.stop()
+        if (!WatsonSession.keepListening && talk?.keepListening != true) shake?.stop()
     }
 
     override fun onDestroy() {
@@ -300,8 +299,10 @@ class MainActivity : AppCompatActivity() {
             try {
                 startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK))
                 if (WatsonSession.ready) WatsonSession.haptics.mark()
+                true
             } catch (_: Exception) {
                 setStatus("I could not bring Watson forward. Tap the Watson notification to return.")
+                false
             }
         }
         controller.clipboard = { text ->
@@ -346,7 +347,8 @@ class MainActivity : AppCompatActivity() {
                 val command = uk.pixelinteractor.app.talk.TalkCommands.parse(text)
                 command.kind != uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH ||
                     uk.pixelinteractor.app.scout.ScoutGate.acceptsSpoken(text, false)
-            }
+            },
+            onPartial = { runOnUiThread { talk?.noteSpeech(System.currentTimeMillis()) } }
         )
         status.post(object : Runnable {
             override fun run() {

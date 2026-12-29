@@ -10,9 +10,11 @@ class HapticCue(
     var pulsed: Boolean = false
         private set
 
-    fun speech(now: Long) {
+    fun speech(now: Long): Boolean {
+        val cancelled = pulsed
         pauseAt = now
         pulsed = false
+        return cancelled
     }
 
     fun shake(now: Long): Boolean {
@@ -30,6 +32,11 @@ class HapticCue(
             return "pulse"
         }
         if (enabled && pulsed && quiet >= pauseMs + extraMs) {
+            pauseAt = 0
+            pulsed = false
+            return "send"
+        }
+        if (!enabled && quiet >= pauseMs + extraMs) {
             pauseAt = 0
             pulsed = false
             return "send"
