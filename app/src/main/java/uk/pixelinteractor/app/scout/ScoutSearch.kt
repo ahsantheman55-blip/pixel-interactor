@@ -21,44 +21,57 @@ object ScoutSearch {
         val needsWebPage: Boolean = false
     )
 
-    fun run(raw: String, filters: CurationEngine.Filters, apiKey: String, rules: RuleBook, lastQuery: String = ""): Report {
-        val built = ScoutGate.buildQuery(filters.query.ifBlank { raw })
-        var query = built.searchText().ifBlank { raw }
-        if (built.googleNow && built.keywords.isBlank() && built.quotes.isEmpty() && lastQuery.isNotBlank()) {
-            query = lastQuery
-        }
-        if (built.group == "evaluate") query = evaluateQuery(query)
-        val tried = mutableListOf<String>()
-        val useOpenAlex = !built.googleNow && !built.hobby
-        if (built.group == "compare" && useOpenAlex) {
-            tried += "OpenAlex"
+    fun openAlexSearch(
+        query: String,
+        filters: CurationEngine.Filters,
+        apiKey: String,
+        rules: RuleBook,
+        compare: Boolean,
+        dates: ScoutRouter.Dates = ScoutRouter.Dates()
+    ): List<ResearchSearch.Hit> {
+        val raw = openAlexRaw(query, apiKey, compare, dates)
+        if (raw.isEmpty()) return emptyList()
+        return rankAndFilter(raw, query, filters, rules)
+    }
+
+    fun openAlexRaw(
+        query: String,
+        apiKey: String,
+        compare: Boolean,
+        dates: ScoutRouter.Dates = ScoutRouter.Dates()
+    ): List<ResearchSearch.Hit> {
+        val main = if (compare) {
             val (favour, against) = compareQueries(query)
-            val hits = interleave(openAlex(favour, apiKey), openAlex(against, apiKey))
-            val kept = filterScout(hits, filters, rules)
-            if (kept.size >= 2) return Report(kept, query, "OpenAlex", tried)
-        } else if (useOpenAlex) {
-            tried += "OpenAlex"
+            interleave(openAlex(favour, apiKey, dates), openAlex(against, apiKey, dates))
+        } else openAlex(query, apiKey, dates)
+        if (main.isEmpty()) return emptyList()
+        val related = if (compare) emptyList() else {
             val pool = Executors.newFixedThreadPool(2)
             try {
-                val mainF = pool.submit<List<ResearchSearch.Hit>> { openAlex(query, apiKey) }
-                val main = await(mainF)
-                val related = if (main.isEmpty()) emptyList() else {
-                    val jobs = ScoutGate.relatedFields(query).take(3).map { field ->
-                        pool.submit<List<ResearchSearch.Hit>> { openAlex("$query $field", apiKey).take(2) }
-                    }
-                    jobs.flatMap { await(it) }
-                }
-                val combined = interleave(main, related)
-                if (main.size >= 2 && relatedEnough(main, built.keywords)) {
-                    val kept = filterScout(combined, filters, rules)
-                    if (kept.isNotEmpty()) return Report(kept, query, "OpenAlex", tried)
-                }
+                ScoutGate.relatedFields(query).take(3).map { field ->
+                    pool.submit<List<ResearchSearch.Hit>> { openAlex("$query $field", apiKey, dates).take(2) }
+                }.flatMap { await(it) }
             } finally {
                 pool.shutdownNow()
             }
         }
-        val webQuery = webQuery(query, built.subject)
-        return Report(emptyList(), webQuery, "web", tried + "web pages", needsWebPage = true)
+        return interleave(main, related)
+    }
+
+    fun rankAndFilter(
+        hits: List<ResearchSearch.Hit>,
+        query: String,
+        filters: CurationEngine.Filters,
+        rules: RuleBook
+    ): List<ResearchSearch.Hit> {
+        val ranked = hits.sortedByDescending { hit ->
+            val hay = "${hit.title} ${hit.snippet} ${hit.url}".lowercase()
+            val includeBoost = filters.mustInclude.count { hay.contains(it.lowercase().trim('"')) } * 20
+            includeBoost + relevanceQuery(query).lowercase().split(Regex("\\s+")).count { it.length >= 4 && hay.contains(it) }
+        }.distinctBy { hostOf(it.url).ifBlank { it.url } }
+        val curated = filterScout(ranked, filters, rules)
+        val explicitExclude = filters.mustExclude.isNotEmpty()
+        return if (curated.isEmpty() && !explicitExclude) ranked.take(15) else curated
     }
 
     fun webFallback(query: String, filters: CurationEngine.Filters, rules: RuleBook): List<ResearchSearch.Hit> {
@@ -70,8 +83,14 @@ object ScoutSearch {
 
     fun filterScout(hits: List<ResearchSearch.Hit>, filters: CurationEngine.Filters, rules: RuleBook): List<ResearchSearch.Hit> {
         val pool = hits.map { CurationEngine.Item(it.title, it.snippet, it.url, source = it.source) }
-        val curated = CurationEngine.apply(pool, filters, rules, keep = pool.size.coerceAtLeast(1))
-        return curated.items.map { item -> ResearchSearch.Hit(item.title, item.url, item.snippet, item.source) }.take(15)
+        val excludeOnly = filters.copy(mustInclude = emptyList())
+        val curated = CurationEngine.apply(pool, excludeOnly, rules, keep = pool.size.coerceAtLeast(1))
+        val kept = curated.items.map { item -> ResearchSearch.Hit(item.title, item.url, item.snippet, item.source) }
+        val ranked = if (filters.mustInclude.isEmpty()) kept else kept.sortedByDescending { hit ->
+            val title = hit.title.lowercase()
+            filters.mustInclude.count { title.contains(it.lowercase().trim('"')) }
+        }
+        return ranked.take(15)
     }
 
     fun parseOpenAlex(json: String): List<ResearchSearch.Hit> {
@@ -97,10 +116,12 @@ object ScoutSearch {
         }
     }
 
-    fun openAlex(query: String, apiKey: String): List<ResearchSearch.Hit> {
+    fun openAlex(query: String, apiKey: String, dates: ScoutRouter.Dates = ScoutRouter.Dates()): List<ResearchSearch.Hit> {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
         val key = if (apiKey.isBlank()) "" else "&api_key=${URLEncoder.encode(apiKey, StandardCharsets.UTF_8)}"
-        val raw = PageFetch.get("https://api.openalex.org/works?search=$encoded&per-page=8$key", timeoutMs = 8000)
+        val year = ScoutRouter.openAlexFilter(dates)
+        val filter = if (year.isBlank()) "" else "&filter=${URLEncoder.encode(year, StandardCharsets.UTF_8)}"
+        val raw = PageFetch.get("https://api.openalex.org/works?search=$encoded&per-page=8$filter$key", timeoutMs = 8000)
         if (!raw.ok || raw.text.isBlank()) return emptyList()
         return parseOpenAlex(raw.text)
     }

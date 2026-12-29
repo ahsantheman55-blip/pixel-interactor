@@ -1153,7 +1153,7 @@ class CommandParserTest {
         assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("visit wikipedia"))
         assertTrue(uk.pixelinteractor.app.talk.TalkCommands.looksLikeDomain("bbc dot co dot uk"))
         assertEquals("bbc.co.uk", uk.pixelinteractor.app.talk.TalkCommands.spokenAddress("bbc dot co dot uk"))
-        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.WEB_SEARCH, kind("search the web for saladin"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH, kind("search the web for saladin"))
         assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.BACK, kind("go back"))
         assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.FORWARD, kind("go forward"))
         assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RELOAD, kind("reload"))

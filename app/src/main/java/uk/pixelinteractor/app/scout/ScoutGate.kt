@@ -8,11 +8,12 @@ object ScoutGate {
         val group: String,
         val googleNow: Boolean,
         val hobby: Boolean,
-        val subject: String
+        val subject: String,
+        val contextKeywords: String = ""
     ) {
         fun searchText(): String {
             val quoted = quotes.joinToString(" ") { "\"$it\"" }
-            return listOf(keywords, quoted).filter { it.isNotBlank() }.joinToString(" ").trim()
+            return listOf(keywords, quoted, contextKeywords).filter { it.isNotBlank() }.joinToString(" ").trim()
         }
     }
 
@@ -134,7 +135,8 @@ object ScoutGate {
         if (text.isBlank()) return false
         if (expectedReply && text.split(Regex("\\s+")).any { it.isNotBlank() }) return true
         val lower = normal(text)
-        if (lower.contains("search google")) return true
+        if (lower.contains("search google") || ScoutEngines.named(text) != null) return true
+        if (ScoutRouter.isFamilyCommand(text)) return true
         if (hasQuoteMarker(text)) return true
         if (startsWithQuestion(lower)) return true
         return matchedTrigger(text) != null
@@ -198,21 +200,36 @@ object ScoutGate {
 
     fun buildQuery(raw: String): Query {
         val parsed = parseQuotes(raw)
-        val googleNow = normal(raw).contains("search google")
+        val route = ScoutRouter.parse(raw)
+        val named = ScoutEngines.named(raw)
+        val googleNow = named?.engine == "Google" || normal(raw).contains("search google")
         val trigger = matchedTrigger(parsed.plain.ifBlank { raw })
-        var text = parsed.plain
+        var text = if (route.familyPresent()) route.core else route.core.ifBlank { parsed.plain }
         text = stripFraming(text, trigger?.first)
-        text = text.replace(Regex("(?i)\\bsearch google\\b"), " ")
-        contextNote = contextBits(text).joinToString("; ")
+        text = ScoutEngines.stripEngine(text).ifBlank { text }
+        contextNote = route.context.ifBlank { contextBits(text).joinToString("; ") }
         val keywords = meaningful(text).distinct().joinToString(" ").trim()
-        val subject = keywords.split(" ").filter { it.length > 2 }.take(2).joinToString(" ").ifBlank { keywords }
+        val quoteSubject = parsed.quotes.joinToString(" ").split(" ").filter { it.length > 2 }.take(2).joinToString(" ")
+        val subject = keywords.split(" ").filter { it.length > 2 }.take(2).joinToString(" ").ifBlank { quoteSubject }.ifBlank { keywords }
         val hobby = hobbies.any { wholeWord(normal(raw), it) || wholeWord(keywords, it) }
         val onlyQuotes = keywords.isBlank() && parsed.quotes.isNotEmpty()
-        return Query(if (onlyQuotes) "" else keywords, parsed.quotes, trigger?.second ?: "search", googleNow, hobby, subject)
+        return Query(
+            if (onlyQuotes) "" else keywords,
+            parsed.quotes,
+            trigger?.second ?: "search",
+            googleNow,
+            hobby,
+            subject,
+            route.contextKeywords
+        )
     }
 
     var contextNote: String = ""
         private set
+
+    fun rememberContext(note: String) {
+        contextNote = note
+    }
 
     fun relatedFields(query: String): List<String> {
         val lower = query.lowercase()

@@ -75,7 +75,7 @@ object TalkCommands {
             return Command(Kind.GO_TO, cleanGoTarget(it.groupValues[1]))
         }
         Regex("""^search the web for\s+(.+)$""").find(text)?.let {
-            return Command(Kind.WEB_SEARCH, it.groupValues[1])
+            return Command(Kind.RESEARCH, it.groupValues[1])
         }
         Regex("""^(?:click|follow|press|tap)(?:\s+on)?\s+(.+)$""").find(text)?.let {
             return Command(Kind.CLICK, cleanTarget(it.groupValues[1]))
