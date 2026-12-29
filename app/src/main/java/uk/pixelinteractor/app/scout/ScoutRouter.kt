@@ -19,13 +19,17 @@ object ScoutRouter {
         val exclude: List<String>,
         val dates: Dates,
         val context: String,
-        val contextKeywords: String
+        val contextKeywords: String,
+        val navigation: Boolean = false,
+        val collection: Boolean = false,
+        val sites: List<ScoutSites.Site> = emptyList()
     ) {
-        fun hasCore(): Boolean = core.isNotBlank() || quotes.isNotEmpty()
+        fun hasCore(): Boolean = topicRemains(core) || quotes.isNotEmpty()
         fun hasHoldable(): Boolean =
             engine != null || include.isNotEmpty() || exclude.isNotEmpty() || dates.present() || context.isNotBlank()
         fun holdOnly(): Boolean = hasHoldable() && !hasCore()
         fun familyPresent(): Boolean = hasHoldable()
+        fun engineOnlyHold(): Boolean = engine != null && holdOnly() && include.isEmpty() && exclude.isEmpty() && !dates.present() && context.isBlank()
     }
 
     private data class Marker(
@@ -38,18 +42,27 @@ object ScoutRouter {
     )
 
     private val engineNames = listOf(
+        "majestic search engine" to "Mojeek",
         "duck duck go" to "DuckDuckGo",
         "duckduckgo" to "DuckDuckGo",
+        "open a lex" to "OpenAlex",
+        "openalytics" to "OpenAlex",
         "open alex" to "OpenAlex",
         "openalex" to "OpenAlex",
+        "mo jeek" to "Mojeek",
+        "mojeek's" to "Mojeek",
+        "mojeeks" to "Mojeek",
+        "mojeek" to "Mojeek",
+        "majik" to "Mojeek",
+        "mojic" to "Mojeek",
         "google" to "Google",
         "brave" to "Brave",
-        "mojeek" to "Mojeek",
         "bing" to "Bing"
     ).sortedByDescending { it.first.length }
 
     private val engineVerbs = listOf(
-        "switch to", "search on", "search with", "search", "pick", "choose", "select", "use", "try"
+        "switch engine to", "specify engine", "search on", "search with", "switch to",
+        "specify", "search", "engine", "pick", "choose", "select", "use", "try"
     ).sortedByDescending { it.length }
 
     private val negativeCriteria = listOf(
@@ -62,25 +75,34 @@ object ScoutRouter {
         "it must include", "must have", "only keep", "narrow to", "criteria:", "criteria"
     ).sortedByDescending { it.length }
 
-    private val contextMarkers = listOf(
-        "bearing in mind", "keeping in mind", "for context", "with context", "as background",
-        "background", "context"
+    private val multiContext = listOf(
+        "bearing in mind", "keeping in mind", "for context", "with context", "as background"
     ).sortedByDescending { it.length }
 
     private val fillers = Regex(
-        """\b(?:please|next|for the next search|command\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)|number\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+))\b"""
+        """\b(?:please|now|instead|next|this time|for the next search|command\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)|number\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+))\b"""
+    )
+
+    private val framing = listOf(
+        "i want to", "i would like to", "i'd like to", "id like to", "can we", "can you", "could you",
+        "let's", "lets", "please", "watson", "the"
     )
 
     fun parse(raw: String): Route {
+        if (isNavigationUtterance(raw)) {
+            val quoted = ScoutGate.parseQuotes(raw)
+            return Route(null, quoted.plain, quoted.quotes, emptyList(), emptyList(), Dates(), "", "", navigation = true)
+        }
         val quoted = ScoutGate.parseQuotes(raw)
         val plain = quoted.plain
-        val lower = plain.lowercase()
+        val lower = plain.lowercase().replace("'", " ").replace("'", " ")
+        val collection = isCollection(raw)
         val markers = mutableListOf<Marker>()
-        findEngine(lower)?.let { markers += it }
+        if (!collection) findEngine(lower, plain)?.let { markers += it }
         markers += findDates(lower)
         markers += findPhrases(lower, negativeCriteria, "criteria", "exclude")
         markers += findPhrases(lower, positiveCriteria, "criteria", "include")
-        markers += findPhrases(lower, contextMarkers, "context", "context")
+        markers += findContext(lower, plain, raw)
         val kept = resolve(markers)
         val include = mutableListOf<String>()
         val exclude = mutableListOf<String>()
@@ -102,9 +124,6 @@ object ScoutRouter {
                 "criteria" -> {
                     if (marker.kind == "date") {
                         dates = mergeDates(dates, marker)
-                        if (marker.payload.isNotBlank()) {
-                            // years already stored on the marker payload
-                        }
                     } else {
                         val payload = plain.substring(marker.end, stop).trim(' ', ',', '.', ';', ':')
                         mark(consumed, marker.end, stop)
@@ -117,8 +136,11 @@ object ScoutRouter {
         }
         val leftover = buildString {
             for (i in plain.indices) if (!consumed[i]) append(plain[i]) else append(' ')
-        }
-        val core = cleanCore(leftover)
+        }.replace(Regex("\\s+"), " ").trim()
+        val foundSites = ScoutSites.find(leftover)
+        val withoutSites = ScoutSites.strip(leftover, foundSites)
+        val sites = if (foundSites.isNotEmpty() && (siteTopicRemains(withoutSites) || quoted.quotes.isNotEmpty())) foundSites else emptyList()
+        val core = if (sites.isNotEmpty()) withoutSites else leftover
         val context = contextBits.joinToString(" ").trim()
         return Route(
             engine = engine,
@@ -128,13 +150,43 @@ object ScoutRouter {
             exclude = exclude,
             dates = dates,
             context = context,
-            contextKeywords = meaningful(context).joinToString(" ")
+            contextKeywords = meaningful(context).joinToString(" "),
+            collection = collection,
+            sites = sites
         )
     }
 
     fun isFamilyCommand(raw: String): Boolean = parse(raw).familyPresent()
 
     fun engineChoice(raw: String): String? = parse(raw).engine
+
+    fun isEngineCommand(raw: String): Boolean = parse(raw).engine != null
+
+    fun isNavigationUtterance(raw: String): Boolean {
+        val text = TalkNormal(raw)
+        if (openAlexLead(text)) return false
+        if (text.startsWith("go to ") || text.startsWith("visit ") || text.startsWith("take me to ") || text.startsWith("go on ")) return true
+        if (text.startsWith("open ")) return true
+        val command = uk.pixelinteractor.app.talk.TalkCommands.parse(raw)
+        return command.kind in setOf(
+            uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO,
+            uk.pixelinteractor.app.talk.TalkCommands.Kind.BACK,
+            uk.pixelinteractor.app.talk.TalkCommands.Kind.FORWARD,
+            uk.pixelinteractor.app.talk.TalkCommands.Kind.RELOAD
+        )
+    }
+
+    fun familyAllowedSpoken(raw: String): Boolean {
+        val route = parse(raw)
+        if (route.engine != null) return true
+        if (route.sites.isNotEmpty()) return true
+        if (!route.familyPresent()) return false
+        if (markerNearStart(raw)) return true
+        val lower = TalkNormal(raw)
+        if (ScoutGate.matchedTrigger(raw) != null) return true
+        val first = lower.split(" ").firstOrNull().orEmpty()
+        return first in setOf("what", "why", "how", "who", "when", "where", "which", "is", "are", "does", "did", "can", "could", "should", "would")
+    }
 
     fun startSpeech(engine: String, query: String, chosenNonDefault: Boolean): String {
         return if (chosenNonDefault && engine != "Google") "Searching $engine for $query."
@@ -150,6 +202,11 @@ object ScoutRouter {
         val quotedUser = quotes.joinToString(" ") { quotedTerm(it) }
         val quotedInclude = include.joinToString(" ") { quotedTerm(it) }
         return listOf(core, quotedUser, quotedInclude, contextKeywords).filter { it.isNotBlank() }.joinToString(" ").trim()
+    }
+
+    fun spokenTopic(core: String, quotes: List<String>): String {
+        val quotedUser = quotes.joinToString(" ") { quotedTerm(it) }
+        return listOf(core, quotedUser).filter { it.isNotBlank() }.joinToString(" ").trim()
     }
 
     fun webEngineQuery(base: String, exclude: List<String>, dates: Dates, engine: String, subject: String): String {
@@ -205,16 +262,69 @@ object ScoutRouter {
         return listOfNotNull(dates.from, dates.to).distinct().joinToString(" ")
     }
 
-    private fun findEngine(lower: String): Marker? {
+    fun topicRemains(raw: String): Boolean {
+        var text = raw.lowercase()
+        text = fillers.replace(text, " ")
+        var changed = true
+        while (changed) {
+            changed = false
+            val trimmed = text.replace(Regex("\\s+"), " ").trim()
+            for (lead in framing.sortedByDescending { it.length }) {
+                if (trimmed == lead) return false
+                if (trimmed.startsWith("$lead ")) {
+                    text = trimmed.removePrefix(lead).trim()
+                    changed = true
+                    break
+                }
+            }
+        }
+        text = text.replace(Regex("""\b(?:to find|for|the|a|an)\b"""), " ")
+        return meaningful(text).isNotEmpty()
+    }
+
+    private fun siteTopicRemains(raw: String): Boolean {
+        val skip = setOf("collect", "gather", "curate", "from", "search", "find", "research")
+        return meaningful(raw).any { it !in skip }
+    }
+
+    private fun isCollection(raw: String): Boolean {
+        val trigger = ScoutGate.matchedTrigger(raw) ?: return false
+        return trigger.second == "gather"
+    }
+
+    private fun markerNearStart(raw: String): Boolean {
+        val quoted = ScoutGate.parseQuotes(raw)
+        var text = quoted.plain.lowercase().replace(Regex("\\s+"), " ").trim()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (lead in framing.sortedByDescending { it.length }) {
+                if (text.startsWith("$lead ")) {
+                    text = text.removePrefix(lead).trim()
+                    changed = true
+                    break
+                }
+            }
+        }
+        val starts = (negativeCriteria + positiveCriteria + multiContext + listOf("context", "background", "date range", "dated", "published", "from", "between", "since", "before", "after"))
+        return starts.any { text.startsWith(it) }
+    }
+
+    private fun findEngine(lower: String, plain: String): Marker? {
+        findBareEngine(lower)?.let { return it }
+        findLeadingEngine(lower)?.let { return it }
         var best: Marker? = null
         for (verb in engineVerbs) {
             var from = 0
             while (true) {
                 val at = indexOfWords(lower, verb, from) ?: break
-                val afterVerb = skipSpace(lower, at + verb.length)
+                var afterVerb = skipSpace(lower, at + verb.length)
+                if (lower.startsWith("the ", afterVerb)) afterVerb = skipSpace(lower, afterVerb + 3)
                 for ((name, engine) in engineNames) {
-                    if (lower.startsWith(name, afterVerb) && wordEnd(lower, afterVerb + name.length)) {
-                        val marker = Marker(at, afterVerb + name.length, "engine", "engine", engine)
+                    if (nameMatch(lower, name, afterVerb)) {
+                        var end = afterVerb + name.length
+                        end = consumeEngineTail(lower, end)
+                        val marker = Marker(at, end, "engine", "engine", engine)
                         if (best == null || marker.start < best.start) best = marker
                         break
                     }
@@ -222,26 +332,105 @@ object ScoutRouter {
                 from = at + 1
             }
         }
+        if (best == null) best = findEngineAnywhere(lower)
         return best
+    }
+
+    private fun findEngineAnywhere(lower: String): Marker? {
+        val distinctive = engineNames.filter { it.second != "Google" }
+        var best: Marker? = null
+        for ((name, engine) in distinctive) {
+            var from = 0
+            while (true) {
+                val at = indexOfWords(lower, name, from) ?: break
+                val after = lower.substring((at + name.length).coerceAtMost(lower.length)).trimStart()
+                val blockedBrave = engine == "Brave" && (after.startsWith("new world") || lower.startsWith("braveheart", at))
+                if (!blockedBrave) {
+                    val marker = Marker(at, at + name.length, "engine", "engine", engine)
+                    if (best == null || marker.start < best.start) best = marker
+                    break
+                }
+                from = at + 1
+            }
+        }
+        return best
+    }
+
+    private fun findBareEngine(lower: String): Marker? {
+        val stripped = stripFillers(lower)
+        for ((name, engine) in engineNames) {
+            if (stripped == name || stripped == "$name search engine") {
+                val at = lower.indexOf(name).coerceAtLeast(0)
+                return Marker(at, (at + name.length).coerceAtMost(lower.length), "engine", "engine", engine)
+            }
+        }
+        return null
+    }
+
+    private fun findLeadingEngine(lower: String): Marker? {
+        val text = stripLeadingFraming(lower)
+        val offset = lower.indexOf(text).coerceAtLeast(0)
+        for ((name, engine) in engineNames) {
+            if (!nameMatch(text, name, 0)) continue
+            var end = name.length
+            end = consumeEngineTail(text, end)
+            val rest = text.substring(end).trim()
+            if (rest.startsWith("for ") || rest.startsWith(",") || text.getOrNull(name.length) == ',') {
+                return Marker(offset, offset + end, "engine", "engine", engine)
+            }
+        }
+        return null
     }
 
     private fun findDates(lower: String): List<Marker> {
         val found = mutableListOf<Marker>()
-        val year = """(1[0-9]{3}|20[0-9]{2})"""
         val patterns = listOf(
-            Regex("""\bfrom\s+$year\s+to\s+$year\b""") to "range",
-            Regex("""\bbetween\s+$year\s+and\s+$year\b""") to "range",
-            Regex("""\b(?:date range|dated|published)\s+(?:from\s+)?$year(?:\s+to\s+$year)?\b""") to "dated",
-            Regex("""\bsince\s+$year\b""") to "since",
-            Regex("""\bbefore\s+$year\b""") to "before",
-            Regex("""\bafter\s+$year\b""") to "after"
+            Regex("""\bfrom\s+(1[0-9]{3}|20[0-9]{2})\s+to\s+(1[0-9]{3}|20[0-9]{2})\b""") to "range",
+            Regex("""\bbetween\s+(1[0-9]{3}|20[0-9]{2})\s+and\s+(1[0-9]{3}|20[0-9]{2})\b""") to "range",
+            Regex("""\b(?:date range|dated|published)\s+(?:from\s+)?(1[0-9]{3}|20[0-9]{2})(?:\s+to\s+(1[0-9]{3}|20[0-9]{2}))?\b""") to "dated",
+            Regex("""\bsince\s+(1[0-9]{3}|20[0-9]{2})\b""") to "since",
+            Regex("""\bbefore\s+(1[0-9]{3}|20[0-9]{2})\b""") to "before",
+            Regex("""\bafter\s+(1[0-9]{3}|20[0-9]{2})\b""") to "after"
         )
         for ((pattern, kind) in patterns) {
             pattern.findAll(lower).forEach { match ->
-                found += Marker(match.range.first, match.range.last + 1, "criteria", "date", payload = "$kind:${match.value}")
+                val years = Regex("""(1[0-9]{3}|20[0-9]{2})""").findAll(match.value).map { it.value.toInt() }.toList()
+                if (years.isNotEmpty() && years.all { it >= 1990 }) {
+                    found += Marker(match.range.first, match.range.last + 1, "criteria", "date", payload = "$kind:${match.value}")
+                }
             }
         }
         return found
+    }
+
+    private fun findContext(lower: String, plain: String, raw: String): List<Marker> {
+        val found = findPhrases(lower, multiContext, "context", "context").toMutableList()
+        for (word in listOf("context", "background")) {
+            var from = 0
+            while (true) {
+                val at = indexOfWords(lower, word, from) ?: break
+                if (bareContextAllowed(lower, plain, raw, word, at)) {
+                    found += Marker(at, at + word.length, "context", "context")
+                }
+                from = at + 1
+            }
+        }
+        return found
+    }
+
+    private fun bareContextAllowed(lower: String, plain: String, raw: String, word: String, at: Int): Boolean {
+        val after = plain.substring((at + word.length).coerceAtMost(plain.length))
+        if (word == "background" && after.lowercase().trimStart().startsWith("noise")) return false
+        if (word == "context" && after.lowercase().contains(Regex("""^\s*of\b"""))) return false
+        val before = lower.substring(0, at).trim()
+        if (after.trimStart().startsWith(":") || after.trimStart().startsWith(",")) return true
+        if (before.isEmpty() && after.trim().isNotEmpty()) return true
+        val trigger = ScoutGate.matchedTrigger(raw)
+        if (trigger != null) {
+            val triggerAt = indexOfWords(lower, trigger.first) ?: -1
+            if (triggerAt >= 0 && triggerAt < at && after.trim().isNotEmpty()) return true
+        }
+        return false
     }
 
     private fun findPhrases(lower: String, phrases: List<String>, family: String, kind: String): List<Marker> {
@@ -285,13 +474,6 @@ object ScoutRouter {
         }
     }
 
-    private fun cleanCore(raw: String): String {
-        var text = fillers.replace(raw.lowercase(), " ")
-        text = text.replace(Regex("""\b(?:to find|for)\b"""), " ")
-        text = text.replace(Regex("[^a-z0-9' ]"), " ").replace(Regex("\\s+"), " ").trim()
-        return text
-    }
-
     private fun meaningful(text: String): List<String> {
         val stop = setOf("a", "an", "the", "of", "to", "for", "and", "or", "in", "on", "about", "please")
         return text.lowercase().replace(Regex("[^a-z0-9' ]"), " ").split(Regex("\\s+"))
@@ -310,6 +492,62 @@ object ScoutRouter {
 
     private fun wordEnd(text: String, end: Int): Boolean =
         end >= text.length || !text[end].isLetterOrDigit()
+
+    private fun nameMatch(text: String, name: String, at: Int): Boolean {
+        if (!text.startsWith(name, at)) return false
+        return wordEnd(text, at + name.length) || text.startsWith("'s", at + name.length)
+    }
+
+    private fun consumeEngineTail(text: String, from: Int): Int {
+        var i = from
+        if (text.startsWith("'s", i)) i += 2
+        i = skipSpaceKeep(text, i)
+        if (text.startsWith("search engine", i) && wordEnd(text, i + "search engine".length)) {
+            i += "search engine".length
+        }
+        return i
+    }
+
+    private fun skipSpaceKeep(text: String, from: Int): Int {
+        var i = from
+        while (i < text.length && text[i].isWhitespace()) i++
+        return i
+    }
+
+    private fun stripFillers(lower: String): String {
+        var text = fillers.replace(lower, " ")
+        text = text.replace(Regex("[^a-z0-9' ]"), " ").replace(Regex("\\s+"), " ").trim()
+        text = stripLeadingFraming(text)
+        return text
+    }
+
+    private fun stripLeadingFraming(lower: String): String {
+        var text = lower.replace(Regex("\\s+"), " ").trim()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (lead in framing.sortedByDescending { it.length }) {
+                if (text.startsWith("$lead ")) {
+                    text = text.removePrefix(lead).trim()
+                    changed = true
+                    break
+                }
+            }
+        }
+        return text
+    }
+
+    private fun openAlexLead(text: String): Boolean {
+        return listOf("open alex", "openalex", "open a lex", "openalytics").any { text == it || text.startsWith("$it ") || text.startsWith("open $it") }
+            || text.startsWith("open alex") || text.startsWith("open a lex")
+    }
+
+    private fun TalkNormal(raw: String): String =
+        uk.pixelinteractor.app.talk.TalkCommands.stripLeadIns(raw).lowercase()
+            .replace("'", "").replace("'", "")
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
 
     private fun indexOfWords(text: String, phrase: String, from: Int = 0): Int? {
         var start = from

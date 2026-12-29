@@ -120,9 +120,11 @@ class PageDriver(
         eval(PageScripts.SERP) { raw ->
             val hits = mutableListOf<Pair<String, String>>()
             var consent = false
+            var blocked = false
             try {
                 val obj = JSONObject(raw)
                 consent = obj.optBoolean("consent")
+                blocked = obj.optBoolean("blocked")
                 val array = obj.optJSONArray("hits") ?: JSONArray()
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
@@ -132,7 +134,7 @@ class PageDriver(
                 }
             } catch (_: Exception) {
             }
-            done(consent, hits.distinctBy { it.second })
+            done(consent, if (blocked) emptyList() else hits.distinctBy { it.second })
         }
     }
 

@@ -68,6 +68,15 @@ class TalkController(
     private var scoutExclude = listOf<String>()
     private var scoutSubject = ""
     private var scoutBaseQuery = ""
+    private var scoutRunning = false
+    private var ignoreSearchPages = false
+    private var scoutSites: List<uk.pixelinteractor.app.scout.ScoutSites.Site> = emptyList()
+    private var scoutSiteIndex = 0
+    private var scoutSiteHits: MutableList<ResearchSearch.Hit> = mutableListOf()
+    private var pendingSiteSerp = false
+    private var pendingMainHits: List<ResearchSearch.Hit> = emptyList()
+    private var pendingMainEngine = ""
+    private var scoutSiteEngine = "Google"
     private var expectedUntil = 0L
     var statusOnly: ((String) -> Unit)? = null
 
@@ -76,24 +85,36 @@ class TalkController(
     }
 
     fun onLoadError(message: String) {
-        if (pendingSerpQuery.isNotBlank() || scoutChain.isNotEmpty() && scoutSearchId > 0 && pendingScoutSerp) {
+        if (pendingSiteSerp) {
+            logScoutFailure("site", "error")
+            advanceSiteSearch()
+            return
+        }
+        if (pendingSerpQuery.isNotBlank() || pendingScoutSerp) {
             logScoutFailure(scoutChain.getOrNull(scoutChainIndex) ?: "search", "error")
             advanceSerp("error")
             return
         }
+        if (scoutRunning || ignoreSearchPages) return
         speak(message)
     }
 
     fun onPage(snapshot: PageDriver.Snapshot) {
+        if (pendingSerpQuery.isNotBlank()) {
+            pageTitle = snapshot.title
+            pageUrl = snapshot.url
+            pageText = snapshot.text
+            headings = snapshot.headings
+            links = snapshot.links
+            if (serpHostMatches(snapshot.url)) handleSerpPage(serpGeneration)
+            return
+        }
+        if ((scoutRunning || ignoreSearchPages) && isSearchEngineHost(snapshot.url)) return
         pageTitle = snapshot.title
         pageUrl = snapshot.url
         pageText = snapshot.text
         headings = snapshot.headings
         links = snapshot.links
-        if (pendingSerpQuery.isNotBlank()) {
-            if (serpHostMatches(snapshot.url)) handleSerpPage(serpGeneration)
-            return
-        }
         if (snapshot.url == lastSpokenUrl) return
         lastSpokenUrl = snapshot.url
         lastChunkStart = 0
@@ -109,7 +130,22 @@ class TalkController(
             return
         }
         cancelSerp()
+        val command = TalkCommands.parse(text)
+        if (uk.pixelinteractor.app.scout.ScoutRouter.isNavigationUtterance(text) || isAppCommand(command.kind)) {
+            if (command.kind != TalkCommands.Kind.PICK) lastClear = false
+            dispatchCommand(command, text)
+            return
+        }
         val route = uk.pixelinteractor.app.scout.ScoutRouter.parse(text)
+        if (route.engine != null) {
+            val expected = consumeExpected()
+            if (spoken && !uk.pixelinteractor.app.scout.ScoutGate.acceptsSpoken(text, expected)) {
+                statusOnly?.invoke("Ignored")
+                return
+            }
+            if (route.holdOnly()) holdRoute(route) else scout(text)
+            return
+        }
         if (route.holdOnly()) {
             val expected = consumeExpected()
             if (spoken && !uk.pixelinteractor.app.scout.ScoutGate.acceptsSpoken(text, expected)) {
@@ -129,7 +165,6 @@ class TalkController(
             scout(fallback)
             return
         }
-        val command = TalkCommands.parse(text)
         if (command.kind != TalkCommands.Kind.PICK) lastClear = false
         if (command.kind == TalkCommands.Kind.RESEARCH) {
             val expected = consumeExpected()
@@ -140,6 +175,21 @@ class TalkController(
             scout(command.argument.ifBlank { text })
             return
         }
+        dispatchCommand(command, text)
+    }
+
+    private fun isAppCommand(kind: TalkCommands.Kind): Boolean {
+        return kind !in setOf(
+            TalkCommands.Kind.RESEARCH,
+            TalkCommands.Kind.CHOOSE,
+            TalkCommands.Kind.SELECT_FROM,
+            TalkCommands.Kind.PICK,
+            TalkCommands.Kind.CLICK,
+            TalkCommands.Kind.NEW_SEARCH
+        )
+    }
+
+    private fun dispatchCommand(command: TalkCommands.Command, text: String) {
         when (command.kind) {
             TalkCommands.Kind.STOP -> {
                 stopSpeech()
@@ -155,8 +205,8 @@ class TalkController(
                 }
             }
             TalkCommands.Kind.SCOUT_TROUBLE -> speak(
-                if (lastScoutQuery.isBlank()) "No scout search is open. Say search Google, search OpenAlex, search Brave, search Mojeek, search Bing, or search DuckDuckGo."
-                else "The last scout query was $lastScoutQuery on $lastScoutEngine. Say search Google, search OpenAlex, search Brave, search Mojeek, search Bing, or search DuckDuckGo."
+                if (lastScoutQuery.isBlank()) "No scout search is open. Say search Google, search Mojeek, search OpenAlex, search Brave, search Bing, or search DuckDuckGo."
+                else "The last scout query was $lastScoutQuery on $lastScoutEngine. Say search Google, search Mojeek, search OpenAlex, search Brave, search Bing, or search DuckDuckGo."
             )
             TalkCommands.Kind.GO_TO -> goTo(command.argument)
             TalkCommands.Kind.WEB_SEARCH -> research(command.argument, webOnly = true)
@@ -255,20 +305,28 @@ class TalkController(
         heldContextKeywords = ""
         val built = uk.pixelinteractor.app.scout.ScoutGate.buildQuery(raw)
         var query = uk.pixelinteractor.app.scout.ScoutRouter.assembleQuery(
-            built.keywords.ifBlank { route.core },
+            built.keywords.ifBlank { if (uk.pixelinteractor.app.scout.ScoutRouter.topicRemains(route.core)) route.core else "" },
             (built.quotes + route.quotes).distinct(),
             include,
             contextKeywords.ifBlank { built.contextKeywords }
         )
-        if (query.isBlank()) query = raw
+        if (query.isBlank()) query = built.keywords.ifBlank { raw }
         if (built.group == "evaluate") query = uk.pixelinteractor.app.scout.ScoutSearch.evaluateQuery(query)
+        val spoken = uk.pixelinteractor.app.scout.ScoutRouter.spokenTopic(
+            built.keywords,
+            (built.quotes + route.quotes).distinct()
+        ).ifBlank { built.keywords.ifBlank { query } }
         val usable = CurationEngine.Filters(query, include, exclude)
         lastScoutQuery = query
         scoutPlainQuery = query
         scoutBaseQuery = query
-        scoutSubject = built.subject.ifBlank { built.keywords }.ifBlank { query }
+        scoutSubject = built.subject
         scoutDates = dates
         scoutExclude = exclude
+        scoutSites = route.sites.take(2)
+        scoutSiteIndex = 0
+        scoutSiteHits = mutableListOf()
+        pendingSiteSerp = false
         scoutWebQuery = uk.pixelinteractor.app.scout.ScoutRouter.webEngineQuery(
             query, exclude, dates, chosen ?: "Google", scoutSubject
         )
@@ -278,9 +336,11 @@ class TalkController(
         scoutChainIndex = 0
         scoutSearchId += 1
         scoutAnnounced = false
+        scoutRunning = true
+        ignoreSearchPages = true
         val startingEngine = scoutChain.first()
         val chosenNonDefault = chosen != null && chosen != "Google"
-        speak(uk.pixelinteractor.app.scout.ScoutRouter.startSpeech(startingEngine, query, chosenNonDefault))
+        speak(uk.pixelinteractor.app.scout.ScoutRouter.startSpeech(startingEngine, spoken, chosenNonDefault))
         onBusy(true)
         runScoutEngine(scoutSearchId)
     }
@@ -288,6 +348,7 @@ class TalkController(
     private fun runScoutEngine(searchId: Int) {
         if (searchId != scoutSearchId) return
         if (scoutChainIndex >= scoutChain.size) {
+            scoutRunning = false
             onBusy(false)
             speak("No results came back.")
             return
@@ -310,8 +371,9 @@ class TalkController(
                         scoutChainIndex += 1
                         runScoutEngine(searchId)
                     } else {
-                        val ranked = uk.pixelinteractor.app.scout.ScoutSearch.rankAndFilter(rawHits, scoutPlainQuery, scoutFilters, rules)
+                        val ranked = uk.pixelinteractor.app.scout.ScoutSearch.rankAndFilter(rawHits, scoutPlainQuery, scoutFilters, rules, dedupeByUrl = true)
                         if (ranked.isEmpty()) {
+                            scoutRunning = false
                             onBusy(false)
                             speak("The filters removed every result.")
                         } else presentScout(ranked, engine)
@@ -341,6 +403,23 @@ class TalkController(
     }
 
     private fun presentScout(hits: List<ResearchSearch.Hit>, engine: String) {
+        pendingSerpQuery = ""
+        pendingScoutSerp = false
+        pendingMainHits = hits
+        pendingMainEngine = engine
+        if (scoutSites.isNotEmpty()) {
+            scoutSiteIndex = 0
+            scoutSiteHits = mutableListOf()
+            runSiteSearch(scoutSearchId)
+            return
+        }
+        finishScoutPresent(hits, engine)
+    }
+
+    private fun finishScoutPresent(hits: List<ResearchSearch.Hit>, engine: String) {
+        scoutRunning = false
+        ignoreSearchPages = true
+        pendingSiteSerp = false
         onBusy(false)
         pendingSerpQuery = ""
         pendingScoutSerp = false
@@ -349,6 +428,45 @@ class TalkController(
         scoutOffset = 0
         scoutAnnounced = true
         showScoutPage()
+    }
+
+    private fun runSiteSearch(searchId: Int) {
+        if (searchId != scoutSearchId) return
+        if (scoutSiteIndex >= scoutSites.size) {
+            val merged = uk.pixelinteractor.app.scout.ScoutSites.interleave(pendingMainHits, scoutSiteHits)
+            finishScoutPresent(merged.ifEmpty { pendingMainHits }, pendingMainEngine)
+            return
+        }
+        val site = scoutSites[scoutSiteIndex]
+        val engine = if (pendingMainEngine == "OpenAlex") "Google" else pendingMainEngine.ifBlank { "Google" }
+        scoutSiteEngine = engine
+        val query = uk.pixelinteractor.app.scout.ScoutSites.siteQuery(site.domain, scoutPlainQuery)
+        pendingSiteSerp = true
+        pendingScoutSerp = true
+        pendingSerpQuery = query
+        serpConsentClicks = 0
+        serpGeneration += 1
+        driver.open(engineUrl(engine, query))
+        armSiteTimeout(serpGeneration, searchId)
+    }
+
+    private fun armSiteTimeout(generation: Int, searchId: Int) {
+        main.postDelayed({
+            if (generation == serpGeneration && pendingSiteSerp && searchId == scoutSearchId) {
+                logScoutFailure("site", "timeout")
+                pendingSerpQuery = ""
+                pendingSiteSerp = false
+                scoutSiteIndex += 1
+                runSiteSearch(searchId)
+            }
+        }, 6000)
+    }
+
+    private fun advanceSiteSearch() {
+        pendingSerpQuery = ""
+        pendingSiteSerp = false
+        scoutSiteIndex += 1
+        runSiteSearch(scoutSearchId)
     }
 
     private fun logScoutFailure(engine: String, reason: String) {
@@ -402,11 +520,13 @@ class TalkController(
     private fun goTo(target: String) {
         val cleaned = TalkCommands.cleanGoTarget(target)
         if (TalkCommands.looksLikeDomain(cleaned)) {
+            ignoreSearchPages = false
             speak("Opening ${TalkCommands.spokenAddress(cleaned)}.")
             driver.open(TalkCommands.domainUrl(cleaned))
             return
         }
         NamedSites.match("go to $cleaned")?.let {
+            ignoreSearchPages = false
             speak("Opening ${it.name}.")
             driver.open(it.url)
             return
@@ -530,10 +650,19 @@ class TalkController(
         pendingSerpQuery = ""
         pendingGoTo = false
         pendingScoutSerp = false
+        pendingSiteSerp = false
+        scoutSites = emptyList()
         scoutChain = emptyList()
         scoutSearchId += 1
+        scoutRunning = false
         serpGeneration += 1
         onBusy(false)
+    }
+
+    private fun isSearchEngineHost(url: String): Boolean {
+        val host = hostOf(url)
+        return host.contains("google.") || host.contains("brave.") || host.contains("mojeek.") ||
+            host.contains("bing.") || host.contains("duckduckgo.")
     }
 
     private fun handleSerpPage(generation: Int) {
@@ -551,6 +680,11 @@ class TalkController(
                 return@extractSerp
             }
             if (hits.isEmpty()) {
+                if (pendingSiteSerp) {
+                    logScoutFailure("site", "empty")
+                    advanceSiteSearch()
+                    return@extractSerp
+                }
                 logScoutFailure(scoutChain.getOrNull(scoutChainIndex) ?: "search", "empty")
                 advanceSerp("empty")
                 return@extractSerp
@@ -561,6 +695,11 @@ class TalkController(
 
     private fun advanceSerp(reason: String) {
         if (pendingSerpQuery.isBlank()) return
+        if (pendingSiteSerp) {
+            logScoutFailure("site", reason)
+            advanceSiteSearch()
+            return
+        }
         if (pendingScoutSerp) {
             logScoutFailure(scoutChain.getOrNull(scoutChainIndex) ?: "search", reason)
             pendingSerpQuery = ""
@@ -606,11 +745,17 @@ class TalkController(
             ResearchSearch.Hit(it.first, it.second, "", uk.pixelinteractor.app.scout.ScoutSearch.hostOf(it.second).ifBlank { "web" })
         }
         val pool = if (pendingSerpWebOnly) webHits else webHits + results.filter { it.source != "web" }
+        if (pendingSiteSerp) {
+            scoutSiteHits += webHits.take(5)
+            advanceSiteSearch()
+            return
+        }
         if (pendingScoutSerp) {
             val engine = scoutChain.getOrNull(scoutChainIndex) ?: "Google"
             val curated = uk.pixelinteractor.app.scout.ScoutSearch.rankAndFilter(webHits, scoutPlainQuery, pendingFilters, rules)
             if (curated.isEmpty()) {
                 if (pendingFilters.mustExclude.isNotEmpty()) {
+                    scoutRunning = false
                     speak("The filters removed every result.")
                     onBusy(false)
                     pendingScoutSerp = false
@@ -670,6 +815,7 @@ class TalkController(
                 val hit = if (scoutHits.isNotEmpty()) scoutHits.getOrNull(index) else results.getOrNull(index)
                 if (hit == null) speak("There is no result $number.")
                 else {
+                    ignoreSearchPages = false
                     speak("Opening ${hit.title}.")
                     driver.open(hit.url)
                 }
@@ -700,6 +846,7 @@ class TalkController(
 
     private fun clickLink(hit: PageDriver.Link) {
         if (hit.url.startsWith("http")) {
+            ignoreSearchPages = false
             speak("Opening ${hit.title}.")
             driver.open(hit.url)
         } else {
@@ -893,8 +1040,9 @@ class TalkController(
 
     private fun serpHostMatches(url: String): Boolean {
         val host = hostOf(url)
-        if (pendingScoutSerp) {
-            return when (scoutChain.getOrNull(scoutChainIndex)) {
+        if (pendingSiteSerp || pendingScoutSerp) {
+            val engine = if (pendingSiteSerp) scoutSiteEngine else scoutChain.getOrNull(scoutChainIndex)
+            return when (engine) {
                 "Brave" -> host.contains("brave.")
                 "Mojeek" -> host.contains("mojeek.")
                 "Bing" -> host.contains("bing.")
@@ -966,7 +1114,7 @@ class TalkController(
     }
 
     private fun helpText(): String {
-        return "Google is the default search engine. You can say search Google, search OpenAlex, search Brave, search Mojeek, search Bing, or search DuckDuckGo. You can also say use or pick followed by an engine name. Engine words choose the engine, criteria words such as must include or a date range narrow the search, and context words stay private and are added after the topic. You can also say go to a site, search the web, new search, more results, links, click a name, type into a box, tick, submit, next, go back, headings, volume up, save this, or read my notes."
+        return "Google is the default search engine. You can say an engine name such as Mojeek, OpenAlex, Brave, Bing, or DuckDuckGo, or use or pick followed by an engine name. A website name with a topic also searches that site. Go to or open a site just navigates. Criteria narrow the search, and context words stay private. You can also say search the web, new search, more results, links, click a name, type into a box, tick, submit, next, go back, headings, volume up, save this, or read my notes."
     }
 
     private fun hostOf(url: String): String {

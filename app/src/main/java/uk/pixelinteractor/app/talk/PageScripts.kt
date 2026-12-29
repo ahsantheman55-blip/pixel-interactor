@@ -304,6 +304,12 @@ $MATCHER
     var text=((document.body && document.body.innerText)||'').toLowerCase();
     return href.indexOf('consent')>=0 || text.indexOf('before you continue')>=0 || text.indexOf('accept all')>=0;
   }
+  function blockedPage(){
+    var href=(location.href||'').toLowerCase();
+    var text=((document.body && document.body.innerText)||'').toLowerCase();
+    var hay=href+' '+text;
+    return hay.indexOf('recaptcha')>=0 || hay.indexOf('unusual traffic')>=0 || hay.indexOf('are you a robot')>=0 || hay.indexOf('challenge')>=0 || !!document.querySelector('.g-recaptcha, #captcha, iframe[src*="recaptcha"]');
+  }
   var hits=[];
   var seen={};
   function add(title, href){
@@ -331,6 +337,9 @@ $MATCHER
     if(title.length>=4) add(title, a.href);
   });
   [].slice.call(document.querySelectorAll('ul.results-standard h2 a, a.title')).forEach(function(a){ add(a.innerText, a.href); });
+  if(blockedPage()){
+    return JSON.stringify({consent:false, blocked:true, hits:[]});
+  }
   if(!hits.length){
     [].slice.call(document.querySelectorAll('a[href]')).forEach(function(a){ add(a.innerText, a.href); });
   }

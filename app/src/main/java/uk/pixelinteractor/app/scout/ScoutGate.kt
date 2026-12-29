@@ -135,8 +135,9 @@ object ScoutGate {
         if (text.isBlank()) return false
         if (expectedReply && text.split(Regex("\\s+")).any { it.isNotBlank() }) return true
         val lower = normal(text)
+        if (ScoutRouter.isEngineCommand(text)) return true
         if (lower.contains("search google") || ScoutEngines.named(text) != null) return true
-        if (ScoutRouter.isFamilyCommand(text)) return true
+        if (ScoutRouter.familyAllowedSpoken(text)) return true
         if (hasQuoteMarker(text)) return true
         if (startsWithQuestion(lower)) return true
         return matchedTrigger(text) != null
@@ -198,19 +199,27 @@ object ScoutGate {
         return closers.any { lower.endsWith(it) } || raw.trim().trimEnd('.', ',', '!', '?').endsWith('"') || raw.trim().endsWith('”')
     }
 
+    fun hasClosedQuote(raw: String): Boolean {
+        val parsed = parseQuotes(raw)
+        return parsed.quotes.isNotEmpty() && parsed.closed
+    }
+
     fun buildQuery(raw: String): Query {
         val parsed = parseQuotes(raw)
         val route = ScoutRouter.parse(raw)
         val named = ScoutEngines.named(raw)
         val googleNow = named?.engine == "Google" || normal(raw).contains("search google")
         val trigger = matchedTrigger(parsed.plain.ifBlank { raw })
-        var text = if (route.familyPresent()) route.core else route.core.ifBlank { parsed.plain }
+        var text = if ((route.familyPresent() || route.sites.isNotEmpty()) && !route.navigation) route.core else parsed.plain
         text = stripFraming(text, trigger?.first)
-        text = ScoutEngines.stripEngine(text).ifBlank { text }
+        if (route.engine != null) text = ScoutEngines.stripEngine(raw).ifBlank { text }
+        if (!route.familyPresent() || route.navigation) {
+            text = text.replace(Regex("(?i)\\bsearch google\\b"), " ")
+        }
         contextNote = route.context.ifBlank { contextBits(text).joinToString("; ") }
         val keywords = meaningful(text).distinct().joinToString(" ").trim()
         val quoteSubject = parsed.quotes.joinToString(" ").split(" ").filter { it.length > 2 }.take(2).joinToString(" ")
-        val subject = keywords.split(" ").filter { it.length > 2 }.take(2).joinToString(" ").ifBlank { quoteSubject }.ifBlank { keywords }
+        val subject = keywords.split(" ").filter { it.length > 2 }.take(2).joinToString(" ").ifBlank { quoteSubject }
         val hobby = hobbies.any { wholeWord(normal(raw), it) || wholeWord(keywords, it) }
         val onlyQuotes = keywords.isBlank() && parsed.quotes.isNotEmpty()
         return Query(

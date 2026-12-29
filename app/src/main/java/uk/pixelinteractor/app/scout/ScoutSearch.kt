@@ -31,7 +31,7 @@ object ScoutSearch {
     ): List<ResearchSearch.Hit> {
         val raw = openAlexRaw(query, apiKey, compare, dates)
         if (raw.isEmpty()) return emptyList()
-        return rankAndFilter(raw, query, filters, rules)
+        return rankAndFilter(raw, query, filters, rules, dedupeByUrl = true)
     }
 
     fun openAlexRaw(
@@ -62,13 +62,14 @@ object ScoutSearch {
         hits: List<ResearchSearch.Hit>,
         query: String,
         filters: CurationEngine.Filters,
-        rules: RuleBook
+        rules: RuleBook,
+        dedupeByUrl: Boolean = false
     ): List<ResearchSearch.Hit> {
         val ranked = hits.sortedByDescending { hit ->
             val hay = "${hit.title} ${hit.snippet} ${hit.url}".lowercase()
             val includeBoost = filters.mustInclude.count { hay.contains(it.lowercase().trim('"')) } * 20
             includeBoost + relevanceQuery(query).lowercase().split(Regex("\\s+")).count { it.length >= 4 && hay.contains(it) }
-        }.distinctBy { hostOf(it.url).ifBlank { it.url } }
+        }.distinctBy { if (dedupeByUrl) it.url else hostOf(it.url).ifBlank { it.url } }
         val curated = filterScout(ranked, filters, rules)
         val explicitExclude = filters.mustExclude.isNotEmpty()
         return if (curated.isEmpty() && !explicitExclude) ranked.take(15) else curated

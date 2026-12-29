@@ -3,6 +3,8 @@ package uk.pixelinteractor.app.scout
 class ScoutListenMachine(
     val silenceMs: Long = 3000,
     val quoteWaitMs: Long = 500,
+    val quoteBeepMs: Long = 3000,
+    val quoteAfterBeepMs: Long = 2000,
     val resumeMs: Long = 600,
     val talkBackQuietMs: Long = 600,
     val watchdogMs: Long = 40000,
@@ -17,6 +19,7 @@ class ScoutListenMachine(
         data object Cancel : Effect()
         data object Recreate : Effect()
         data object Haptic : Effect()
+        data object Beep : Effect()
         data class Send(val text: String) : Effect()
         data class Speak(val text: String) : Effect()
         data class Status(val text: String) : Effect()
@@ -42,6 +45,9 @@ class ScoutListenMachine(
     private var partial = ""
     private var heard = ""
     private var quoteWaitAt = 0L
+    private var quoteClosed = false
+    private var quoteBeeped = false
+    private var quoteBeepAt = 0L
     private var holdUntil = 0L
     private var utteranceStartedAt = 0L
     private var speechEnded = false
@@ -134,11 +140,14 @@ class ScoutListenMachine(
         partial = text.trim()
         heard = joined()
         noteSpeech(now)
-        if (phase == Phase.QUOTE_WAIT && !ScoutGate.endsWithCloser(heard)) clearQuoteWait()
-        if (ScoutGate.endsWithCloser(heard) && phase != Phase.QUOTE_WAIT) {
+        if (ScoutGate.hasClosedQuote(heard)) {
+            quoteClosed = true
+            quoteBeeped = false
+            quoteBeepAt = 0
             phase = Phase.QUOTE_WAIT
             quoteWaitAt = now
-            return listOf(Effect.Later(quoteWaitMs))
+        } else if (phase == Phase.QUOTE_WAIT && !ScoutGate.hasClosedQuote(heard)) {
+            clearQuoteWait()
         }
         return emptyList()
     }
@@ -149,8 +158,9 @@ class ScoutListenMachine(
         if (!speechStarted) ambient = (ambient * 0.8f) + (level * 0.2f)
         val loud = level >= ambient + 2.0f
         if (speechStarted && !speechEnded && loud) lastSpeechAt = now
-        if (phase == Phase.QUOTE_WAIT && loud) {
-            clearQuoteWait()
+        if (quoteClosed && loud) {
+            quoteBeeped = false
+            quoteBeepAt = 0
             noteSpeech(now)
         }
         return emptyList()
@@ -166,9 +176,9 @@ class ScoutListenMachine(
         if (gen != generation) return emptyList()
         lastCallbackAt = now
         noteSpeech(now)
-        if (phase == Phase.QUOTE_WAIT) {
-            phase = if (sleeping) Phase.SLEEP else Phase.LISTENING
-            quoteWaitAt = 0
+        if (quoteClosed) {
+            quoteBeeped = false
+            quoteBeepAt = 0
         }
         return emptyList()
     }
@@ -221,8 +231,15 @@ class ScoutListenMachine(
         if (pending && now - pendingSince >= watchdogMs) {
             pending = false
         }
-        if (phase == Phase.QUOTE_WAIT && now - quoteWaitAt >= quoteWaitMs) {
-            return deliver(now)
+        if (quoteClosed && joined().isNotBlank()) {
+            if (!quoteBeeped && now - lastSpeechAt >= quoteBeepMs) {
+                quoteBeeped = true
+                quoteBeepAt = now
+                return listOf(Effect.Beep)
+            }
+            if (quoteBeeped && now - quoteBeepAt >= quoteAfterBeepMs) {
+                return deliver(now)
+            }
         }
         if (utteranceStartedAt > 0 && now - utteranceStartedAt >= maxUtteranceMs && joined().isNotBlank()) {
             return deliver(now)
@@ -231,7 +248,7 @@ class ScoutListenMachine(
             holdUntil = 0
             return finishOrHold(now)
         }
-        if ((phase == Phase.LISTENING || phase == Phase.SLEEP) && speechStarted && now - lastSpeechAt >= silenceMs) {
+        if (!quoteClosed && (phase == Phase.LISTENING || phase == Phase.SLEEP) && speechStarted && now - lastSpeechAt >= silenceMs) {
             return finishOrHold(now)
         }
         if (phase != Phase.OFF && lastCallbackAt > 0 && now - lastCallbackAt >= healthMs) {
@@ -297,6 +314,10 @@ class ScoutListenMachine(
         speechEnded = false
         holdUntil = 0
         utteranceStartedAt = 0
+        quoteClosed = false
+        quoteBeeped = false
+        quoteBeepAt = 0
+        quoteWaitAt = 0
     }
 
     fun shouldListen(now: Long): Boolean =
@@ -305,6 +326,9 @@ class ScoutListenMachine(
     private fun clearQuoteWait() {
         if (phase == Phase.QUOTE_WAIT) phase = if (sleeping) Phase.SLEEP else Phase.LISTENING
         quoteWaitAt = 0
+        quoteClosed = false
+        quoteBeeped = false
+        quoteBeepAt = 0
     }
 
     private fun commitPartial() {
@@ -318,10 +342,11 @@ class ScoutListenMachine(
     }
 
     private fun finishOrHold(now: Long): List<Effect> {
-        if (ScoutGate.endsWithCloser(heard) && phase != Phase.QUOTE_WAIT) {
+        if (ScoutGate.hasClosedQuote(heard)) {
+            quoteClosed = true
             phase = Phase.QUOTE_WAIT
             quoteWaitAt = now
-            return listOf(Effect.Later(quoteWaitMs))
+            return emptyList()
         }
         return deliver(now)
     }
@@ -332,6 +357,9 @@ class ScoutListenMachine(
         speechStarted = false
         phase = if (sleeping) Phase.SLEEP else Phase.LISTENING
         generation += 1
+        quoteClosed = false
+        quoteBeeped = false
+        quoteBeepAt = 0
         return if (text.isBlank()) reconnect(now, 250) else listOf(Effect.Stop, Effect.Send(text))
     }
 

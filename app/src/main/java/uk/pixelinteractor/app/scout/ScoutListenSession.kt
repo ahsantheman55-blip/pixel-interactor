@@ -43,6 +43,7 @@ class ScoutListenSession(
     private var periodBeginnings = 0
     private var overlapDetected = false
     private var sessionGeneration = 0
+    private var beepQuietUntil = 0L
 
     private val tick = object : Runnable {
         override fun run() {
@@ -88,6 +89,10 @@ class ScoutListenSession(
                 ScoutListenMachine.Effect.Cancel -> cancelRecognizer()
                 ScoutListenMachine.Effect.Recreate -> destroy()
                 ScoutListenMachine.Effect.Haptic -> onHaptic()
+                ScoutListenMachine.Effect.Beep -> {
+                    beepQuietUntil = now() + 250
+                    uk.pixelinteractor.app.speech.Chime.quoteReminder()
+                }
                 is ScoutListenMachine.Effect.Send -> deliver(effect.text)
                 is ScoutListenMachine.Effect.Speak -> onSpeak(effect.text)
                 is ScoutListenMachine.Effect.Status -> onStatus(effect.text)
@@ -218,7 +223,7 @@ class ScoutListenSession(
         }
 
         override fun onBeginningOfSpeech() {
-            if (!live()) return
+            if (!live() || now() < beepQuietUntil) return
             userSpeaking = true
             if (talkBackPlaying) {
                 speechBeganDuringTalkBack = true
@@ -229,7 +234,7 @@ class ScoutListenSession(
         }
 
         override fun onRmsChanged(rmsdB: Float) {
-            if (!live()) return
+            if (!live() || now() < beepQuietUntil) return
             samples += rmsdB to talkBackPlaying
             if (talkBackPlaying) periodLevels += rmsdB
             if (userSpeaking && !talkBackPlaying) speechLevels += rmsdB
@@ -258,7 +263,7 @@ class ScoutListenSession(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (!live()) return
+            if (!live() || now() < beepQuietUntil) return
             val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             dispatch(machine.onPartial(heard, now(), machine.generation))
         }
