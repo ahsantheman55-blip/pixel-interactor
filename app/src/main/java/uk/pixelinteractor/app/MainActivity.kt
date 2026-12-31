@@ -83,6 +83,43 @@ class MainActivity : AppCompatActivity() {
             ?: "the launcher"
         WatsonSession.store.recordEvent("launch", "Watson opened from $launchedFrom")
 
+        val sage = uk.pixelinteractor.app.talk.SageSettings
+        findViewById<EditText>(R.id.sageHost).setText(sage.host(this))
+        findViewById<EditText>(R.id.sagePort).setText(sage.port(this).toString())
+        findViewById<EditText>(R.id.sageModel).setText(sage.model(this))
+        findViewById<Button>(R.id.saveSage).setOnClickListener {
+            val key = findViewById<EditText>(R.id.sageApiKey).text?.toString().orEmpty()
+            sage.save(
+                this,
+                findViewById<EditText>(R.id.sageHost).text?.toString().orEmpty(),
+                findViewById<EditText>(R.id.sagePort).text?.toString().orEmpty(),
+                findViewById<EditText>(R.id.sageModel).text?.toString().orEmpty(),
+                if (key.isBlank()) null else key
+            )
+            findViewById<EditText>(R.id.sageApiKey).setText("")
+            findViewById<EditText>(R.id.sageHost).setText(sage.host(this))
+            findViewById<EditText>(R.id.sagePort).setText(sage.port(this).toString())
+            val message = "Sage settings saved. Server " + sage.host(this) + ", port " + sage.port(this) + "."
+            setStatus(message)
+            WatsonSession.speak(this, message)
+        }
+        findViewById<Button>(R.id.testSage).setOnClickListener {
+            setStatus("Checking Sage.")
+            Thread {
+                val result = uk.pixelinteractor.app.talk.SageClient.check(this)
+                val message = when (result) {
+                    is uk.pixelinteractor.app.talk.SageClient.Result.Ok ->
+                        "Sage is ready" + if (result.content.isNotBlank()) ", serving " + result.content + "." else "."
+                    is uk.pixelinteractor.app.talk.SageClient.Result.Unreachable ->
+                        uk.pixelinteractor.app.talk.SageClient.UNREACHABLE_SPEECH
+                    is uk.pixelinteractor.app.talk.SageClient.Result.Failed -> "Sage answered, but " + result.detail + "."
+                }
+                runOnUiThread {
+                    setStatus(message)
+                    WatsonSession.speak(this, message)
+                }
+            }.start()
+        }
         findViewById<Button>(R.id.launchGemini).setOnClickListener {
             WatsonSession.navigator.launchApp(
                 listOf("com.google.android.apps.bard", "com.google.android.apps.gemini", "com.google.android.googlequicksearchbox"),
@@ -448,7 +485,7 @@ class MainActivity : AppCompatActivity() {
         }
         val (greeted, rest) = uk.pixelinteractor.app.scout.ScoutListenMachine.greeting(raw)
         if (greeted && rest.isBlank()) {
-            WatsonSession.speak(this, "Hello. Go ahead.")
+            WatsonSession.speak(this, "Hello, Watson")
             talk?.expectReply()
             return
         }

@@ -227,6 +227,131 @@
                 android:text="@string/launch_chatgpt"
                 android:textSize="18sp" />
 
+            <TextView
+                android:id="@+id/sageHeading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="Sage settings. Sage is the model served by PocketPal's local server."
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sageHostLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:labelFor="@+id/sageHost"
+                android:text="Sage server address"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/sageHost"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Sage server address"
+                android:hint="127.0.0.1"
+                android:importantForAccessibility="yes"
+                android:inputType="textUri"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sagePortLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:labelFor="@+id/sagePort"
+                android:text="Sage server port"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/sagePort"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Sage server port"
+                android:hint="8080"
+                android:importantForAccessibility="yes"
+                android:inputType="number"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sageModelLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:labelFor="@+id/sageModel"
+                android:text="Sage model name, optional"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/sageModel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Sage model name, optional"
+                android:hint="Leave blank for the model loaded in PocketPal"
+                android:importantForAccessibility="yes"
+                android:inputType="text"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sageApiKeyLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:labelFor="@+id/sageApiKey"
+                android:text="Sage API key, only if set in PocketPal"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/sageApiKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Sage API key, only if set in PocketPal"
+                android:hint="Leave blank to keep the saved key"
+                android:importantForAccessibility="yes"
+                android:inputType="textPassword"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/saveSage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Save Sage settings"
+                android:minHeight="56dp"
+                android:text="Save Sage settings"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/testSage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Test Sage connection"
+                android:minHeight="56dp"
+                android:text="Test Sage connection"
+                android:textSize="18sp" />
+
             <Button
                 android:id="@+id/openAccessibility"
                 android:layout_width="match_parent"

@@ -376,7 +376,7 @@ class ScoutListenMachine(
 
     fun greetingOnly(): List<Effect> {
         hapticArmed = true
-        return listOf(Effect.Speak("Hello. Go ahead."))
+        return listOf(Effect.Speak("Hello, Watson"))
     }
 
     fun markTurnDone() {

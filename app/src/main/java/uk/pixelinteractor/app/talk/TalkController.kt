@@ -309,6 +309,11 @@ class TalkController(
         live = Watson10.apply(live, decision)
         WatsonLog.step(text, "interpreted", decision.action, !decision.ignore)
         if (decision.ignore) {
+            // v41: let Sage interpret loose phrasing; if Sage is unreachable, say so and use built-in parsing.
+            if (live.session == Watson10.Session.NONE && text.split(" ").size >= 2) {
+                askSage(text, allowWhenIgnored = true)
+                return
+            }
             WatsonLog.step(text, "passed", "ignored outside a session", true)
             return
         }
@@ -360,7 +365,7 @@ class TalkController(
             "stuck-ready" -> {
                 val prompt = heldHandover.ifBlank { live.brief.text() }
                 if (prompt.isBlank()) speak("There is no brief to send.")
-                else relayAi10(lastAiName.ifBlank { "Grok" }, prompt)
+                else relayAi10(lastAiName.ifBlank { "Grok" }, prompt, relaunch = false)
             }
             "stuck-wait" -> speak(decision.speak)
             "choice" -> speak("Using ${decision.text}.")
@@ -383,7 +388,16 @@ class TalkController(
         val front = service?.foregroundPackage.orEmpty()
         val focused = service?.lastFocusedEditable
         val otherApp = front.isNotBlank() && front != context.packageName
-        if (otherApp && focused != null && !focused.isPassword) {
+        val stillFocused = focused != null && try {
+            focused.refresh() && (focused.isFocused || focused.isAccessibilityFocused) &&
+                (focused.packageName?.toString() == front)
+        } catch (_: Exception) {
+            false
+        }
+        if (otherApp && focused != null && !focused.isPassword && !stillFocused) {
+            WatsonLog.step(text, "collected", "remembered text box is no longer focused; held in the brief buffer", true)
+        }
+        if (otherApp && focused != null && !focused.isPassword && stillFocused) {
             val typed = service?.typeIntoFocused(text) == true
             WatsonLog.step(text, "typed", if (typed) "typed into focused box in $front" else "type into box failed", typed)
             if (typed) {
@@ -449,11 +463,276 @@ class TalkController(
         return "Session $session. Brief $brief. Last block: $block"
     }
 
+    // ---- Sage (PocketPal local server) and v41 handovers ----
+
+    private var sageBusy = false
+    private var sageDownAnnounced = false
+    private var grokCollectPending = false
+    private var lastHandoverApp = ""
+
+    private fun installedApps(): List<Pair<String, String>> {
+        val pm = context.packageManager
+        val intent = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        return try {
+            pm.queryIntentActivities(intent, 0).map {
+                pm.getApplicationLabel(it.activityInfo.applicationInfo).toString() to it.activityInfo.packageName
+            }.distinctBy { it.second }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun launchPackage(pkg: String): Boolean {
+        val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        return try {
+            context.startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            lastHandoverApp = pkg
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Code launches the app. Returns a spoken result. */
+    private fun launchSpokenApp(name: String): String {
+        val hit = SagePlan.bestApp(name, installedApps()) ?: return "I cannot find an app called $name."
+        WatsonLog.step(name, "passed", "launch " + hit.first, true)
+        return if (launchPackage(hit.second)) "Opening " + hit.first + "." else blockedSpeak("could not open " + hit.first)
+    }
+
+    private fun googleSearch(query: String): String {
+        if (query.isBlank()) return "What should I search for?"
+        lastQuestion = query
+        try { lastQuestionFile.writeText(query) } catch (_: Exception) {}
+        return try {
+            val url = "https://www.google.com/search?q=" + java.net.URLEncoder.encode(query, "UTF-8")
+            context.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            WatsonLog.step(query, "connected", "Google search opened", true)
+            "Searching Google for $query."
+        } catch (_: Exception) {
+            blockedSpeak("Google search did not open")
+        }
+    }
+
+    private fun askGrokWith(query: String) {
+        grokCollectPending = true
+        lastQuestion = query
+        try { lastQuestionFile.writeText(query) } catch (_: Exception) {}
+        relayAi10("Grok", query)
+    }
+
+    /** Share text into another app (handover). Falls back to launching the app. */
+    private fun handoverTo(appName: String, text: String, transition: String) {
+        val hit = SagePlan.bestApp(appName, installedApps())
+        if (hit == null) {
+            speak("I cannot find an app called $appName.")
+            return
+        }
+        val payload = text.ifBlank { lastQuestion }
+        var sent = false
+        if (payload.isNotBlank()) {
+            try {
+                val share = android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, payload)
+                    .setPackage(hit.second)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (share.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(share)
+                    sent = true
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (!sent) sent = launchPackage(hit.second)
+        lastHandoverApp = hit.second
+        WatsonLog.step(payload, "passed", "handover to " + hit.first + if (payload.isNotBlank()) " with text" else "", sent)
+        if (!sent) {
+            speak(blockedSpeak("handover to " + hit.first + " failed"))
+            return
+        }
+        val words = transition.ifBlank { "Over to " + hit.first + "." }
+        speak(words + " Say back to Watson to return.")
+    }
+
+    private fun workingBoxSpeech(): String {
+        val items = extra.boxes.list("working")
+        if (items.isEmpty()) return "The working box is empty."
+        return "The working box has " + items.size + " items. " +
+            items.takeLast(5).mapIndexed { i, item -> (i + 1).toString() + ". " + item.title }.joinToString(". ")
+    }
+
+    private fun sageStatus() {
+        Thread {
+            val result = SageClient.check(context)
+            main.post {
+                when (result) {
+                    is SageClient.Result.Ok -> {
+                        sageDownAnnounced = false
+                        speak("Sage is ready" + if (result.content.isNotBlank()) ", serving " + result.content + "." else ".")
+                    }
+                    is SageClient.Result.Unreachable -> {
+                        WatsonLog.block("sage", "unreachable: " + result.detail)
+                        speak(SageClient.UNREACHABLE_SPEECH)
+                    }
+                    is SageClient.Result.Failed -> {
+                        WatsonLog.block("sage", result.detail)
+                        speak("Sage answered, but " + result.detail + ".")
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** Ask Sage to interpret a phrase the fixed commands did not handle. */
+    private fun askSage(heard: String, allowWhenIgnored: Boolean) {
+        if (sageBusy) {
+            speak("Sage is still working on the last request.")
+            return
+        }
+        sageBusy = true
+        val apps = installedApps()
+        Thread {
+            val result = SageClient.chat(context, SagePlan.SYSTEM, SagePlan.userMessage(heard, apps.map { it.first }))
+            main.post {
+                sageBusy = false
+                when (result) {
+                    is SageClient.Result.Ok -> {
+                        sageDownAnnounced = false
+                        val plan = SagePlan.parse(result.content)
+                        WatsonLog.step(heard, "interpreted", "Sage: " + plan.action.name.lowercase(), plan.action != SagePlan.Action.NONE)
+                        runSagePlan(heard, plan, allowWhenIgnored)
+                    }
+                    is SageClient.Result.Unreachable -> {
+                        WatsonLog.block(heard, "Sage unreachable: " + result.detail)
+                        if (!sageDownAnnounced || !allowWhenIgnored) speak(SageClient.UNREACHABLE_SPEECH)
+                        sageDownAnnounced = true
+                        deterministicFallback(heard, allowWhenIgnored)
+                    }
+                    is SageClient.Result.Failed -> {
+                        WatsonLog.block(heard, "Sage failed: " + result.detail)
+                        speak("Sage could not help with that.")
+                        deterministicFallback(heard, allowWhenIgnored)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun runSagePlan(heard: String, plan: SagePlan.Plan, allowWhenIgnored: Boolean) {
+        when (plan.action) {
+            SagePlan.Action.LAUNCH_APP -> speak(launchSpokenApp(plan.app.ifBlank { heard }))
+            SagePlan.Action.GOOGLE_SEARCH -> speak(googleSearch(plan.query.ifBlank { Watson10.stripIntent(heard) }))
+            SagePlan.Action.ASK_GROK -> askGrokWith(plan.query.ifBlank { heard })
+            SagePlan.Action.HANDOVER -> handoverTo(plan.app, plan.query, plan.say)
+            SagePlan.Action.NONE -> {
+                if (!deterministicFallback(heard, allowWhenIgnored) && !allowWhenIgnored) speak("I'm not sure what to do with that.")
+            }
+        }
+    }
+
+    /** Built-in parsing used when Sage is unavailable or unsure. Returns true if it acted. */
+    private fun deterministicFallback(heard: String, quiet: Boolean): Boolean {
+        SagePlan.looseLaunchTarget(heard)?.let {
+            speak(launchSpokenApp(it))
+            return true
+        }
+        SagePlan.grokQuery(heard)?.let {
+            askGrokWith(it)
+            return true
+        }
+        SagePlan.looseSearchQuery(heard)?.let {
+            speak(googleSearch(it))
+            return true
+        }
+        val vocab = CommandVocab.match(heard) ?: CommandVocab.matchWithMoby(heard) { MobyLexicon.synonyms(context, it) }
+        val canonical = vocab?.let { canonicalFor(it) }
+        if (canonical != null) {
+            WatsonLog.step(heard, "interpreted", "thesaurus: " + vocab + " -> " + canonical, true)
+            speak(runPhone(canonical))
+            return true
+        }
+        return false
+    }
+
+    /** Thesaurus intents that map to a phone command. */
+    private fun canonicalFor(intent: String): String? = when (intent.uppercase()) {
+        "WHERE AM I" -> "where am i"
+        "HOME" -> "go home"
+        "PAGE BACK" -> "go back"
+        "SCROLL DOWN" -> "scroll down"
+        "SCROLL UP" -> "scroll up"
+        "TOP" -> "jump to top"
+        "BOTTOM" -> "jump to bottom"
+        "LIST CONTROLS" -> "list controls"
+        "READ SCREEN" -> null
+        else -> null
+    }
+
+    /** Handles v41 phrases. Returns true if handled. */
+    private fun sageCommand(raw: String): Boolean {
+        val text = Watson10.stripFiller(raw)
+        if (text in setOf("sage", "is sage there", "is sage ready", "check sage", "sage status", "is sage working")) {
+            sageStatus()
+            return true
+        }
+        if (text in setOf("working box", "read the working box", "list the working box", "what's in the working box", "whats in the working box")) {
+            speak(workingBoxSpeech())
+            return true
+        }
+        if (text == "return to watson" || text == "watson come back" || text == "come back watson") {
+            returnToWatson()
+            speak("Back in Watson.")
+            return true
+        }
+        if (text.startsWith("google ")) {
+            speak(googleSearch(text.removePrefix("google ").trim()))
+            return true
+        }
+        SagePlan.grokQuery(raw)?.let {
+            askGrokWith(it)
+            return true
+        }
+        val share = Regex("^(?:share|pass|hand over|handover|send) (?:this|that|it)?\\s*(?:to|with) (.+)$").find(text)
+        if (share != null && (text.startsWith("share") || text.startsWith("pass") || text.startsWith("hand"))) {
+            handoverTo(share.groupValues[1].removeSuffix(" app").trim(), lastQuestion.ifBlank { extra.lastReply }, "")
+            return true
+        }
+        val loose = SagePlan.looseLaunchTarget(raw)
+        if (loose != null) {
+            // Code matches the name first; Sage only helps if no installed app matches well.
+            val direct = SagePlan.bestApp(loose, installedApps())
+            if (direct != null) speak(launchSpokenApp(loose)) else askSage(raw, false)
+            return true
+        }
+        return false
+    }
+
     private fun runCommand10(raw: String) {
         val text = Watson10.stripFiller(raw)
         if (Watson10.parkedPhrase(raw)) {
             speak("That is parked.")
             return
+        }
+        if (sageCommand(raw)) return
+        // Outside a session, a research or search request runs straight away instead of being stored.
+        // Collect stays a phone action so "collect links" is not turned into a web search.
+        if (live.session == Watson10.Session.NONE) {
+            val intent = Watson10.researchIntent(raw)
+            if (intent != null && intent != "collect") {
+                val query = Watson10.stripIntent(raw)
+                if (query.isBlank()) {
+                    speak("What should I search for?")
+                } else if (intent == "research" || intent == "curate" || Watson10.namedAi(raw) == "Grok") {
+                    askGrokWith(query)
+                } else {
+                    speak(googleSearch(query))
+                }
+                return
+            }
         }
         if (text == "help" || text == "what can i say") {
             speak("Say command mode or dictation mode. In command mode, tap, go to, list controls, next heading. After end dictation or end command, say send.")
@@ -564,6 +843,17 @@ class TalkController(
         }
         if (text == "skip to main article" || text == "skip to content" || text == "main content") {
             speak(runPhone("main content"))
+            return
+        }
+        // Thesaurus: a variation that matches the vocabulary (directly or through Moby) runs that command.
+        val variation = vocab?.let { canonicalFor(it) }
+        if (variation != null && !text.startsWith(variation)) {
+            WatsonLog.step(raw, "interpreted", "thesaurus: " + vocab + " -> " + variation, true)
+            speak(runPhone(variation))
+            return
+        }
+        if (vocab == null && text.split(" ").size >= 2) {
+            askSage(raw, allowWhenIgnored = false)
             return
         }
         speak(runPhone(commandForPhone(raw)))
@@ -1235,7 +1525,7 @@ class TalkController(
         launchApp?.invoke(pkg)
     }
 
-    private fun relayAi10(appName: String, prompt: String) {
+    private fun relayAi10(appName: String, prompt: String, relaunch: Boolean = true) {
         lastAiName = appName
         heldHandover = prompt
         extra.lastPrompt = prompt
@@ -1263,7 +1553,12 @@ class TalkController(
         startProgress()
         logScreen(service, "handover start $appName")
         saveShot(service, "handover")
-        if (launchApp?.invoke(pkg) != true) {
+        val alreadyFront = !relaunch && RelayPlan.stillInApp(
+            RelayPlan.frontPackage(service.activeWindowPackage().orEmpty(), service.foregroundPackage.orEmpty()), pkg
+        )
+        if (alreadyFront) {
+            WatsonLog.step(prompt, "connected", "$appName already in front; not relaunched", true)
+        } else if (launchApp?.invoke(pkg) != true) {
             stopProgress()
             WatsonLog.block(prompt, "could not open $appName")
             failOver(appName, prompt, "could not open")
@@ -1458,6 +1753,10 @@ class TalkController(
                     java.io.File(context.filesDir, "watson_last_answer.txt").writeText(fresh)
                 } catch (_: Exception) {
                 }
+                if (grokCollectPending) {
+                    grokCollectPending = false
+                    collectAnswerToWorkingBox(appName, prompt, fresh)
+                }
                 WatsonLog.step(prompt, "report received", "$appName replied", true)
                 speak("$appName has given a message.")
                 speak(fresh.take(1200))
@@ -1471,6 +1770,40 @@ class TalkController(
             }
             watchReply10(appName, pkg, prompt, visible, nextStable, attempts + 1)
         }, 500)
+    }
+
+    private fun collectAnswerToWorkingBox(appName: String, prompt: String, answer: String) {
+        try {
+            val links = SagePlan.referenceLinks(answer)
+            extra.boxes.add(
+                "working",
+                uk.pixelinteractor.app.research.BoxStore.Item(
+                    title = "$appName: " + prompt.take(60),
+                    text = answer,
+                    source = appName,
+                    topic = prompt.take(60),
+                    why = "answer collected from $appName",
+                    link = links.firstOrNull().orEmpty()
+                )
+            )
+            links.forEach { link ->
+                extra.boxes.add(
+                    "working",
+                    uk.pixelinteractor.app.research.BoxStore.Item(
+                        title = link,
+                        text = link,
+                        source = appName,
+                        topic = prompt.take(60),
+                        why = "reference link from $appName",
+                        link = link
+                    )
+                )
+            }
+            WatsonLog.step(prompt, "report received", "saved $appName answer and " + links.size + " links to the working box", true)
+            speak("Saved the answer and " + links.size + " reference links to the working box.")
+        } catch (e: Exception) {
+            WatsonLog.block(prompt, "working box save failed: " + (e.message ?: ""))
+        }
     }
 
     private fun findAiPackage(app: uk.pixelinteractor.app.research.AiApps.App): String? {

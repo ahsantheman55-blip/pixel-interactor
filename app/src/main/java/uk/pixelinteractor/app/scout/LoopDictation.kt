@@ -96,7 +96,7 @@ class LoopDictation {
     private fun commandTurn(cleaned: String, spoken: Boolean, mediaPlaying: Boolean): Turn {
         val normal = LoopPunct.normal(cleaned)
         if (LoopPunct.isHelloFullStop(cleaned) || LoopPunct.normal(cleaned) == "hello watson" || LoopPunct.normal(cleaned) == "hello dr watson") {
-            return Turn(Kind.GREET, speak = "Hello. Go ahead.", mode = Mode.COMMAND)
+            return Turn(Kind.GREET, speak = "Hello, Watson", mode = Mode.COMMAND)
         }
         if (LoopPunct.isResearchAsk(cleaned)) {
             mode = Mode.PREFERENCE

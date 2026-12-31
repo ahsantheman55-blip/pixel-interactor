@@ -16,8 +16,8 @@ class Version40Test {
     @Test
     fun livePathModesBriefAndSend() {
         var state = Watson10.State()
-        assertTrue(Watson10.decide("tap 2", state).ignore)
-        assertTrue(Watson10.decide("search roman coins", state).ignore)
+        assertEquals("command", Watson10.decide("tap 2", state).action) // v41: commands outside a session now run
+        assertEquals("command", Watson10.decide("search roman coins", state).action) // v41
         val open = Watson10.decide("command mode", state)
         assertEquals("open-command", open.action)
         state = Watson10.apply(state, open)

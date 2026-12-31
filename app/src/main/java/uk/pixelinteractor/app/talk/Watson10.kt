@@ -270,8 +270,14 @@ object Watson10 {
             ) {
                 return Decision("stuck-ready", original, next = state.copy(stuck = false))
             }
-            if (isStop(original) || isSleep(original) || isWake(original)) {
-                // fall through to those handlers
+            val opensMode = (openDictation + openCommand).any { stripped == normal(it) || text == normal(it) }
+            if (isStop(original) || isSleep(original) || isWake(original) || isGoodbye(original) || opensMode) {
+                // Leave the fallback and handle the phrase normally.
+                val cleared = state.copy(stuck = false)
+                val inner = decide(original, cleared)
+                return inner.copy(next = inner.next ?: cleared)
+            } else if (stripped == "next ai" || stripped == "another ai") {
+                return Decision("next-ai", original, next = state.copy(stuck = false))
             } else {
                 return Decision("stuck-wait", original, speak = "I am stuck. Set up the window with your screen reader, then say ready.")
             }
@@ -323,6 +329,9 @@ object Watson10 {
         }
 
         val waiting = state.brief.waiting && !state.brief.isEmpty()
+        if (state.session == Session.NONE && stripped in setOf("send that again", "ask that again", "resend")) {
+            return Decision("send-again", original)
+        }
         if (state.session == Session.NONE && isSend(original, waiting)) {
             return if (waiting) Decision("send", original)
             else Decision("ignore", ignore = true)
@@ -331,6 +340,25 @@ object Watson10 {
         if (state.session == Session.NONE) {
             if (deleteAll.any { stripped == normal(it) } && !state.brief.isEmpty()) {
                 return Decision("delete-all", original, speak = "Brief cleared.", next = state.copy(brief = Brief()))
+            }
+            // v41: commands are not ignored outside a session. Chained commands after "end command"
+            // run without re-announcing the mode. Free speech that is not a command is still ignored.
+            if (stripped.startsWith("send the design") || stripped.startsWith("send the log")) {
+                return Decision("send-doc", original)
+            }
+            if (stripped == "next ai" || stripped == "another ai" || stripped == "try another one" ||
+                stripped == "the next one please"
+            ) {
+                return Decision("next-ai", original)
+            }
+            if (stripped == "send that again" || stripped == "ask that again" || stripped == "resend") {
+                return Decision("send-again", original)
+            }
+            if (parkedPhrase(original)) {
+                return Decision("parked", original, speak = "That is parked.")
+            }
+            if (outsideCommand(original)) {
+                return Decision("command", original)
             }
             return Decision("ignore", original, ignore = true)
         }
@@ -400,6 +428,10 @@ object Watson10 {
         if (stripped == "send that again" || stripped == "ask that again" || stripped == "resend") {
             return Decision("send-again", original)
         }
+        if (collectTopic(original) != null) {
+            val brief = state.brief.copy(intent = "collect", commands = state.brief.commands + original)
+            return Decision("brief-add", original, speak = "Added to the brief.", next = state.copy(brief = brief))
+        }
         if (isTap(original) || isImmediate(original)) {
             return Decision("command", original)
         }
@@ -447,6 +479,41 @@ object Watson10 {
         }.let { decision ->
             if (text.isBlank()) Decision("ignore", ignore = true) else decision
         }
+    }
+
+    private val looseLeads = listOf(
+        "fire up", "bring up", "boot up", "pull up", "hop into", "hop over to", "jump into",
+        "start up", "load up", "google", "look up", "look for", "search the web for",
+        "ask grok", "grok", "sage", "is sage", "check sage", "working box", "read the working box",
+        "list the working box", "handover", "hand over", "share this to", "share to", "pass this to"
+    )
+
+    /** A phrase outside a session that Watson should act on rather than ignore. */
+    fun outsideCommand(raw: String): Boolean {
+        val text = stripFiller(raw)
+        if (text.isBlank()) return false
+        if (isImmediate(raw) || isTap(raw)) return true
+        if (researchIntent(raw) != null) return true
+        if (looseLeads.any { text == it || text.startsWith("$it ") }) return true
+        if (text.startsWith("return to watson") || text.startsWith("watson come back")) return true
+        if (parkedPhrase(raw) || oldModePhrase(raw)) return true
+        return false
+    }
+
+    /** "collect" with a topic inside a brief sets the brief intent to gathering links. */
+    fun collectTopic(raw: String): String? {
+        val text = stripFiller(raw)
+        val leads = listOf("collect links about ", "collect links on ", "collect information about ", "collect information on ", "collect ")
+        for (lead in leads) {
+            if (text.startsWith(lead)) {
+                val rest = text.removePrefix(lead).trim()
+                if (rest.isBlank()) return null
+                if (rest in setOf("links", "all the links", "the links", "all links", "this page", "this information", "the references", "references")) return null
+                if (rest.startsWith("all the links") || rest.startsWith("the references")) return null
+                return rest
+            }
+        }
+        return null
     }
 
     fun apply(state: State, decision: Decision): State = decision.next ?: state
