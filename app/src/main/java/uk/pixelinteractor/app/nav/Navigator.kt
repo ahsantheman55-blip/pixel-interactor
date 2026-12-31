@@ -59,13 +59,13 @@ class Navigator(
             say("What's the plan? TalkBack looks off, so this is sandbox mode. I will not say the word link. I did not switch TalkBack. You do that yourself.")
             handle(ParsedCommand(ParsedCommand.Kind.WHATS_THE_PLAN))
         } else {
-            say("Watson is ready. TalkBack can stay on. Tap Listen, then speak.")
+            say("Watson is ready. TalkBack can stay on. Hold to talk, then speak.")
         }
         phaseTwo?.onApp("watson opened")
     }
 
     fun onHeard(raw: String) {
-        val cleaned = uk.pixelinteractor.app.research.RequestCleaner.cleanUtterance(raw).ifBlank { raw }
+        val cleaned = HeardEntry.clean(raw)
         if (!awake) {
             if (CommandParser.parse(cleaned).kind == ParsedCommand.Kind.WAKE_UP) {
                 handle(ParsedCommand(ParsedCommand.Kind.WAKE_UP))
@@ -284,12 +284,12 @@ class Navigator(
                 } else if (phaseTwo?.handleLoose(raw.ifBlank { command.argument }) == true) {
                     // Off-topic return or local conversation.
                 } else {
-                    say("I did not catch a command. Say what can you do.")
+                    say(HeardRoute.unhandledSpoken(raw.ifBlank { command.argument }, phaseTwo?.listIsActive() == true))
                 }
             }
             else -> {
                 if (phaseTwo?.handle(command, raw, service) != true) {
-                    say("I did not catch a command. Say what can you do.")
+                    say(HeardRoute.unhandledSpoken(raw.ifBlank { command.argument }, phaseTwo?.listIsActive() == true))
                 }
             }
         }
@@ -538,7 +538,8 @@ class Navigator(
     }
 
     private fun looksLikeTypingRequest(text: String): Boolean {
-        return text.contains("type") || text.contains("text box") || text.contains("edit box")
+        val value = text.lowercase()
+        return value.startsWith("type ") || value == "type" || value.contains("text box") || value.contains("edit box")
     }
 
     private fun commandList(): String {

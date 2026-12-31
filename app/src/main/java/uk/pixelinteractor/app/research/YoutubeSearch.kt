@@ -84,7 +84,7 @@ object YoutubeSearch {
 
     fun spokenList(hits: List<Hit>): String {
         if (hits.isEmpty()) return "No YouTube videos were found."
-        return hits.mapIndexed { index, hit -> hit.spoken(index) }.joinToString(". ") +
+        return hits.take(5).mapIndexed { index, hit -> hit.spoken(index) }.joinToString(". ") +
             ". Say a number to open it."
     }
 

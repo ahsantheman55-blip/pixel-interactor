@@ -9,13 +9,16 @@ import java.nio.charset.StandardCharsets
 object PageFetch {
     data class Result(val ok: Boolean, val text: String, val error: String = "", val blocked: Boolean = false)
 
-    fun get(url: String, timeoutMs: Int = 12000): Result {
+    const val MOBILE_CHROME_UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.144 Mobile Safari/537.36"
+
+    fun get(url: String, timeoutMs: Int = 12000, userAgent: String = "Watson/0.8.6 (Android; blind-accessible research companion)"): Result {
         return try {
             val connection = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Watson/0.8.6 (Android; blind-accessible research companion)")
+                setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 setRequestProperty("Accept-Language", "en-GB,en;q=0.8")
             }

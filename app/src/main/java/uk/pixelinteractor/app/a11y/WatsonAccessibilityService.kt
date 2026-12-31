@@ -28,6 +28,7 @@ class WatsonAccessibilityService : AccessibilityService() {
         private set
     var onEditableFocused: ((String, Boolean) -> Unit)? = null
     var onAppChanged: ((String) -> Unit)? = null
+    var onLearnedControl: ((String, String) -> Unit)? = null
     private var lastPromptedLabel: String = ""
     private val editHistory = mutableListOf<EditVisit>()
     var stayHere: Boolean = false
@@ -77,11 +78,18 @@ class WatsonAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         event.packageName?.toString()?.let { pkg ->
-            if (pkg.isNotBlank() && pkg != foregroundPackage) {
+            if (pkg.isBlank() || uk.pixelinteractor.app.talk.RelayPlan.isKeyboard(pkg)) return@let
+            if (pkg != foregroundPackage) {
                 foregroundPackage = pkg
                 onAppChanged?.invoke(pkg)
-            } else if (pkg.isNotBlank()) {
+            } else {
                 foregroundPackage = pkg
+            }
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED || event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            event.source?.let { source ->
+                lastFocusedEditable = if (source.isEditable) source else lastFocusedEditable
+                onLearnedControl?.invoke(NodeWalker.labelOf(source), source.viewIdResourceName.orEmpty())
             }
         }
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
@@ -114,6 +122,19 @@ class WatsonAccessibilityService : AccessibilityService() {
     fun root(): AccessibilityNodeInfo? = rootInActiveWindow
 
     fun nodes(): List<ScreenNode> = NodeWalker.walk(root())
+
+    fun activeWindowPackage(): String = root()?.packageName?.toString().orEmpty()
+
+    fun bringWatson(): Boolean {
+        return try {
+            val intent = Intent(this, uk.pixelinteractor.app.MainActivity::class.java)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun performGlobal(action: Int): Boolean = performGlobalAction(action)
 
@@ -158,16 +179,76 @@ class WatsonAccessibilityService : AccessibilityService() {
         return gestured
     }
 
+    fun captureAndRead(done: (List<uk.pixelinteractor.app.trouble.OcrReader.Line>) -> Unit = {}) {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            done(emptyList())
+            return
+        }
+        takeScreenshot(
+            android.view.Display.DEFAULT_DISPLAY,
+            screenshotExecutor,
+            object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val bitmap = android.graphics.Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                    screenshot.hardwareBuffer.close()
+                    if (bitmap == null) {
+                        done(emptyList())
+                        return
+                    }
+                    uk.pixelinteractor.app.trouble.OcrReader.readLines(bitmap, done)
+                }
+                override fun onFailure(errorCode: Int) { done(emptyList()) }
+            }
+        )
+    }
+
     fun tapNamed(name: String, omitLinkWord: Boolean): String {
         val match = NodeWalker.bestMatch(nodes(), name) { it.clickable || it.editable || it.label.isNotBlank() }
             ?: return "I cannot find $name on this screen. The other app has to expose that control."
+        return tapNode(match)
+    }
+
+    fun tapNode(match: ScreenNode): String {
         val target = NodeWalker.clickableSelfOrParent(match.node) ?: match.node
-        val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
-            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        return if (clicked) {
-            if (omitLinkWord) "Opening ${match.label}." else "Opening ${match.label}."
-        } else {
-            "The other app did not accept the tap on ${match.label}."
+        val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (clicked) return "Tapped ${match.label.ifBlank { "that control" }}."
+        val bounds = match.bounds
+        val gestured = tapAt(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+        return if (gestured) "Tapped ${match.label.ifBlank { "that control" }}."
+        else "I could not tap ${match.label.ifBlank { "that control" }}."
+    }
+
+    fun tapAt(x: Float, y: Float): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 80)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun enterText(node: AccessibilityNodeInfo, value: String, append: Boolean = false): Boolean {
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val current = node.text?.toString().orEmpty()
+        val next = if (append) current + value else value
+        if (setText(node, next)) return true
+        return try {
+            val clip = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clip.setPrimaryClip(android.content.ClipData.newPlainText("Watson", next))
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun swipeDir(direction: String): Boolean {
+        val metrics = resources.displayMetrics
+        val cx = metrics.widthPixels * 0.5f
+        val cy = metrics.heightPixels * 0.55f
+        val dx = metrics.widthPixels * 0.35f
+        val dy = metrics.heightPixels * 0.28f
+        return when (direction) {
+            "left" -> swipe(cx + dx, cy, cx - dx, cy, 280)
+            "right" -> swipe(cx - dx, cy, cx + dx, cy, 280)
+            "up" -> swipe(cx, cy + dy, cx, cy - dy, 280)
+            else -> swipe(cx, cy - dy, cx, cy + dy, 280)
         }
     }
 
@@ -576,4 +657,39 @@ class WatsonAccessibilityService : AccessibilityService() {
         val reachedTerms: Boolean,
         val passwordSeen: Boolean
     )
+
+    private var listOverlay: android.view.View? = null
+
+    fun showList(lines: List<String>) {
+        closeList()
+        if (lines.isEmpty()) return
+        try {
+            val list = android.widget.ListView(this)
+            list.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, lines)
+            list.setBackgroundColor(0xEEFFFFFF.toInt())
+            list.contentDescription = "Watson list. Nothing is activated until chosen."
+            val params = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                android.graphics.PixelFormat.TRANSLUCENT
+            )
+            params.gravity = android.view.Gravity.BOTTOM
+            val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+            wm.addView(list, params)
+            listOverlay = list
+        } catch (_: Exception) {
+        }
+    }
+
+    fun closeList() {
+        val view = listOverlay ?: return
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+            wm.removeView(view)
+        } catch (_: Exception) {
+        }
+        listOverlay = null
+    }
 }

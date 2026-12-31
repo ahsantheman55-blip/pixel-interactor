@@ -56,7 +56,7 @@ object CurationEngine {
         for (trigger in triggers) {
             var from = 0
             while (true) {
-                val at = lower.indexOf(trigger.phrase, from)
+                val at = indexOfPhrase(lower, trigger.phrase, from)
                 if (at < 0) break
                 val end = at + trigger.phrase.length
                 val overlaps = hits.any { at < it.second && end > it.first }
@@ -93,17 +93,36 @@ object CurationEngine {
 
     fun followUp(raw: String): Filters? {
         val text = raw.lowercase().trim()
+        if (text == "skip this" || text == "skip") return null
         if (text == "loosen filter" || text == "loosen the filter") {
             return Filters(query = "", parseError = "Filters stay in force. I will not loosen them unless you give a new search.")
         }
         val parsed = parse(raw)
-        val looksLikeFilter = triggers.any { text.startsWith(it.phrase) } ||
-            text.startsWith("skip ") ||
+        val looksLikeFilter = triggers.any { startsWithPhrase(text, it.phrase) } ||
+            startsWithPhrase(text, "skip") ||
             text == "high quality"
         return if (looksLikeFilter || parsed.parseError.isNotBlank()) parsed else null
     }
 
-    fun apply(items: List<Item>, filters: Filters, rules: RuleBook, keep: Int = 10): Outcome {
+    internal fun indexOfPhrase(text: String, phrase: String, from: Int = 0): Int {
+        var start = from
+        while (true) {
+            val at = text.indexOf(phrase, start)
+            if (at < 0) return -1
+            val beforeOk = at == 0 || !text[at - 1].isLetterOrDigit()
+            val end = at + phrase.length
+            val afterOk = end >= text.length || !text[end].isLetterOrDigit()
+            if (beforeOk && afterOk) return at
+            start = at + 1
+        }
+    }
+
+    private fun startsWithPhrase(text: String, phrase: String): Boolean {
+        if (!text.startsWith(phrase)) return false
+        return text.length == phrase.length || !text[phrase.length].isLetterOrDigit()
+    }
+
+    fun apply(items: List<Item>, filters: Filters, rules: RuleBook, keep: Int = 5): Outcome {
         val dropped = mutableListOf<Drop>()
         val kept = mutableListOf<Item>()
         for (item in items) {

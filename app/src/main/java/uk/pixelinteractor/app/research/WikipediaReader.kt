@@ -80,7 +80,7 @@ object WikipediaReader {
 
     fun spokenCandidates(candidates: List<Candidate>): String {
         if (candidates.isEmpty()) return "No Wikipedia articles were found."
-        return candidates.mapIndexed { index, candidate ->
+        return candidates.take(5).mapIndexed { index, candidate ->
             val snippet = candidate.snippet.take(140)
             "${index + 1}. ${candidate.title}${if (snippet.isBlank()) "" else " — $snippet"}"
         }.joinToString(". ") + ". Say a number to open it."
@@ -104,12 +104,21 @@ object WikipediaReader {
             val topic = match.groupValues[1].trim()
             if (topic.isNotBlank()) return topic
         }
+        if (RequestCleaner.mentionsWikipedia(text) &&
+            text !in setOf("back to wikipedia", "back to the article", "return to the article")
+        ) {
+            val topic = RequestCleaner.topicFrom(raw)
+            if (topic.isNotBlank()) return topic
+        }
         return null
     }
 
     fun isHomeRequest(raw: String): Boolean {
         val text = normalise(raw)
-        return text in setOf("go on wikipedia", "go to wikipedia", "open wikipedia", "wikipedia")
+        return text in setOf(
+            "go on wikipedia", "go to wikipedia", "open wikipedia", "wikipedia",
+            "wiki pedia", "wikipedian", "open wiki pedia"
+        ) || RequestCleaner.isWikiHome(raw)
     }
 
     fun lookup(topic: String): Article? {

@@ -1,144 +1,366 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#FF101418"
-    android:fillViewport="true">
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:focusable="true">
 
-    <LinearLayout
+    <TextView
+        android:id="@+id/title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="24dp">
+        android:contentDescription="Watson, voice navigator"
+        android:text="Watson"
+        android:textColor="#FFF4F1E8"
+        android:textSize="28sp"
+        android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:contentDescription="Watson, voice navigator"
-            android:text="Watson"
-            android:textColor="#FFF4F1E8"
-            android:textSize="36sp"
-            android:textStyle="bold" />
+    <Button
+        android:id="@+id/interruptSpeech"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Stop reading"
+        android:minHeight="72dp"
+        android:text="Stop reading"
+        android:textSize="22sp" />
 
-        <Button
-            android:id="@+id/listenButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:contentDescription="Listen. Speak to Watson"
-            android:importantForAccessibility="yes"
-            android:minHeight="88dp"
-            android:text="Listen / Speak to Watson"
-            android:textSize="26sp"
-            android:textStyle="bold" />
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:contentDescription="@string/status_ready"
+        android:importantForAccessibility="yes"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:text="@string/status_ready"
+        android:textColor="#FFF4F1E8"
+        android:textSize="20sp" />
 
-        <TextView
-            android:id="@+id/shortlistHeading"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:contentDescription="@string/shortlist_heading"
-            android:text="@string/shortlist_heading"
-            android:textColor="#FFE0B15A"
-            android:textSize="22sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+    <TextView
+        android:id="@+id/typedCommandLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:labelFor="@id/typedCommand"
+        android:text="Type a command"
+        android:textColor="#FFD5D0C4"
+        android:textSize="16sp" />
+
+    <EditText
+        android:id="@+id/typedCommand"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:hint="Type a command"
+        android:imeOptions="actionGo"
+        android:importantForAccessibility="yes"
+        android:inputType="text"
+        android:minHeight="56dp"
+        android:textColor="#FFF4F1E8"
+        android:textColorHint="#FFD5D0C4"
+        android:textSize="18sp" />
+
+    <Button
+        android:id="@+id/runCommand"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Run typed command"
+        android:minHeight="56dp"
+        android:text="Run"
+        android:textSize="18sp" />
+
+    <Button
+        android:id="@+id/submitRequest"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Submit request"
+        android:minHeight="56dp"
+        android:text="Submit request"
+        android:textSize="18sp" />
+
+    <Button
+        android:id="@+id/discardRequest"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Discard request"
+        android:minHeight="56dp"
+        android:text="Discard request"
+        android:textSize="18sp" />
+
+    <WebView
+        android:id="@+id/pageWeb"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="0.65"
+        android:contentDescription="Watson page"
+        android:importantForAccessibility="yes"
+        android:visibility="gone" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="0.45"
+        android:fillViewport="true">
 
         <LinearLayout
-            android:id="@+id/shortlist"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="vertical"
-            android:visibility="gone" />
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:contentDescription="@string/status_ready"
-            android:importantForAccessibility="yes"
-            android:text="@string/status_ready"
-            android:textColor="#FFF4F1E8"
-            android:textSize="22sp" />
+            <TextView
+                android:id="@+id/shortlistHeading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:contentDescription="@string/shortlist_heading"
+                android:text="@string/shortlist_heading"
+                android:textColor="#FFE0B15A"
+                android:textSize="22sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/hint"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Speak a command. No wake word. Say go to sleep when you want the screen to rest. This is not a screen reader."
-            android:textColor="#FFD5D0C4"
-            android:textSize="18sp" />
+            <LinearLayout
+                android:id="@+id/shortlist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical"
+                android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/grokKeyLabel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:text="@string/grok_key_label"
-            android:textColor="#FFD5D0C4"
-            android:textSize="18sp" />
+            <TextView
+                android:id="@+id/hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Watson listens while this screen is open. Say go to sleep when you want it to wait. Say new search to start again. This is not a screen reader."
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
 
-        <EditText
-            android:id="@+id/grokKey"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:contentDescription="@string/grok_key_label"
-            android:hint="@string/grok_key_hint"
-            android:importantForAccessibility="yes"
-            android:inputType="textPassword"
-            android:minHeight="56dp"
-            android:textColor="#FFF4F1E8"
-            android:textColorHint="#FFD5D0C4"
-            android:textSize="18sp" />
+            <TextView
+                android:id="@+id/grokKeyLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="@string/grok_key_label"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
 
-        <Button
-            android:id="@+id/saveGrokKey"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:minHeight="64dp"
-            android:text="@string/save_grok_key"
-            android:textSize="20sp" />
+            <EditText
+                android:id="@+id/grokKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="@string/grok_key_label"
+                android:hint="@string/grok_key_hint"
+                android:importantForAccessibility="yes"
+                android:inputType="textPassword"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
 
-        <Button
-            android:id="@+id/launchGemini"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            android:minHeight="64dp"
-            android:text="@string/launch_gemini"
-            android:textSize="20sp" />
+            <TextView
+                android:id="@+id/openAlexKeyLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="OpenAlex API key, optional"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
 
-        <Button
-            android:id="@+id/launchChatgpt"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:minHeight="64dp"
-            android:text="@string/launch_chatgpt"
-            android:textSize="20sp" />
+            <EditText
+                android:id="@+id/openAlexKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="OpenAlex API key"
+                android:hint="Paste an OpenAlex API key"
+                android:importantForAccessibility="yes"
+                android:inputType="textPassword"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
 
-        <Button
-            android:id="@+id/openAccessibility"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:minHeight="64dp"
-            android:text="@string/open_accessibility"
-            android:textSize="20sp" />
+            <Button
+                android:id="@+id/saveOpenAlexKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Save OpenAlex key"
+                android:minHeight="56dp"
+                android:text="Save OpenAlex key"
+                android:textSize="18sp" />
 
-        <WebView
-            android:id="@+id/aiWeb"
-            android:layout_width="match_parent"
-            android:layout_height="520dp"
-            android:layout_marginTop="16dp"
-            android:contentDescription="Watson embedded browser"
-            android:importantForAccessibility="yes"
-            android:visibility="gone" />
-    </LinearLayout>
-</ScrollView>
+            <Button
+                android:id="@+id/saveGrokKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/save_grok_key"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/launchGemini"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:minHeight="56dp"
+                android:text="@string/launch_gemini"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/launchChatgpt"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/launch_chatgpt"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sageHeading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="Sage settings. Sage is the model served by PocketPal's local server."
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sageHostLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:labelFor="@+id/sageHost"
+                android:text="Sage server address"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/sageHost"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Sage server address"
+                android:hint="127.0.0.1"
+                android:importantForAccessibility="yes"
+                android:inputType="textUri"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sagePortLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:labelFor="@+id/sagePort"
+                android:text="Sage server port"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/sagePort"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Sage server port"
+                android:hint="8080"
+                android:importantForAccessibility="yes"
+                android:inputType="number"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sageModelLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:labelFor="@+id/sageModel"
+                android:text="Sage model name, optional"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/sageModel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Sage model name, optional"
+                android:hint="Leave blank for the model loaded in PocketPal"
+                android:importantForAccessibility="yes"
+                android:inputType="text"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sageApiKeyLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:labelFor="@+id/sageApiKey"
+                android:text="Sage API key, only if set in PocketPal"
+                android:textColor="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <EditText
+                android:id="@+id/sageApiKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Sage API key, only if set in PocketPal"
+                android:hint="Leave blank to keep the saved key"
+                android:importantForAccessibility="yes"
+                android:inputType="textPassword"
+                android:minHeight="56dp"
+                android:textColor="#FFF4F1E8"
+                android:textColorHint="#FFD5D0C4"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/saveSage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Save Sage settings"
+                android:minHeight="56dp"
+                android:text="Save Sage settings"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/testSage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Test Sage connection"
+                android:minHeight="56dp"
+                android:text="Test Sage connection"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/openAccessibility"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/open_accessibility"
+                android:textSize="18sp" />
+
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

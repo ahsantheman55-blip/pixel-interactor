@@ -14,7 +14,13 @@ object SpeechChunks {
                     chunks += current.toString().trim()
                     current.clear()
                 }
-                sentence.chunked(maxChars).forEach { chunks += it.trim() }
+                var rest = sentence
+                while (rest.length > maxChars) {
+                    val cut = rest.lastIndexOf(' ', maxChars).takeIf { it > 40 } ?: maxChars
+                    chunks += rest.substring(0, cut).trim()
+                    rest = rest.substring(cut).trim()
+                }
+                if (rest.isNotBlank()) chunks += rest
                 continue
             }
             if (current.length + sentence.length + 1 > maxChars) {

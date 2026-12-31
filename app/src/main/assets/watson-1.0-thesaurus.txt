@@ -1,0 +1,115 @@
+Watson 1.0 thesaurus (29 Dec 2026, 2:19 PM). Design notes only. Not coded.
+Each heading is one intent. Every phrase under it means that intent.
+
+How matching works
+- Match whole words and phrases, longest phrase first.
+- Ignore filler such as please, can you, could you, would you, I want to, help me, let's.
+- Context narrows the choice: the app on screen, the last list spoken, and whether a brief is open.
+- If two intents still fit, diagnostics mode offers the choices and logs his pick.
+- New phrasings he uses can be added to an intent later.
+- Strip a research phrase from the query only when it frames the request. Elsewhere keep it.
+
+== Modes and briefs
+DICTATION MODE: dictation mode, dictation, start dictation, begin dictation, commence dictation, let me dictate, take this down
+COMMAND MODE: command mode, commands, start command, begin command, commence command, start commands, begin commands
+END DICTATION: end dictation, finish dictation, that's the dictation, done dictating
+END COMMAND: end command, end commands, finish commands, done with commands
+SEND BRIEF: send, send it, here send, send that, send it off, submit, dispatch, proceed, finish, complete, now, okay, Watson send, Watson over, Watson it's done, Watson now, Watson okay
+DELETE DICTATION: delete dictation, clear dictation, wipe the dictation, bin the dictation
+DELETE COMMANDS: delete commands so far, clear commands, wipe the commands
+DELETE EVERYTHING: delete everything, clear everything, start over, start again, wipe the lot, scratch that
+NANO: try nano, use nano, switch to nano, nano please
+DIAGNOSTICS MODE: diagnostics mode, diagnostics, diagnose this, what's wrong, what went wrong
+
+== Wake, sleep, control
+WAKE: wake up, wake up Watson, wake up Dr Watson, hello Dr Watson, hello Watson, are you there
+SLEEP: sleep Dr Watson, go to sleep, go to sleep Dr Watson, hush, be quiet for now
+GOODBYE: au revoir
+STOP: stop, halt, enough, cancel that, leave it
+HELP: help, what can I say, what are my options
+WHERE AM I: where am I, what app is this, what page is this
+BACK TO WATSON: back to Watson, return to Watson, Watson come back
+REPEAT: repeat what I said, what did you hear, say that again
+UNDO: undo, put it back, take that back, reverse that
+YES: yes, yes please, that's right, go on, correct
+NO: no, no thanks, wrong, not that
+
+== Phone control
+LIST CONTROLS: list [number] controls, go to grid, grid, show numbers, list controls, controls, talk controls, let's talk about the controls, what can I press, what's on screen
+TAP: tap, press, click, hit, select, choose, push
+TOGGLE: toggle, turn on, turn off, switch on, switch off
+DESCRIBE CONTROL: what is this, what is [number], describe this, tell me about this control
+TYPE: type, type in, enter text, write, fill in, put in
+EDIT: edit, change, amend, correct the text
+SCROLL DOWN: scroll down, move down, page down, further down
+SCROLL UP: scroll up, move up, page up, further up
+SWIPE: swipe left, swipe right, swipe up, swipe down
+TOP: jump to top, go to the top, back to the top
+BOTTOM: jump to bottom, go to the bottom, all the way down
+SLIDER: adjust, turn up, turn down, increase, decrease
+LAUNCH APP: launch, open [app], start [app], bring up [app], fire up [app], go to [name] app, go to [name] application, go to [name] up
+GO TO: go to, go to link, take me to, head to, visit, navigate to
+HOME: go home, home screen, back to the home screen
+PREVIOUS APP: previous app, last app, the app before
+FIND ON PAGE: find, find on this page, find on this screen, look for on this page, where does it say
+READ SCREEN: read the screen, read what's on screen, what's here
+
+== Lists and reading
+LINKS: links, list links, collect, collect links, collect all the links, grab all the links
+HEADINGS: headings, list headings, collect headings
+BUTTONS: buttons, list buttons
+TEXT FIELDS: text fields, fields, boxes to type in
+IMAGES: images, pictures, list images
+NEXT: next, the next one, carry on, onwards, next control, next link, next heading, next paragraph, next [number] controls
+SKIP: skip, skip [number], jump ahead [number], move on [number]
+PAGE BACK: tap back, click back, press back, previous, go back, back a page
+BACK IN LIST (diagnostics mode only): go back [number], back one, previous control
+MORE: more, more results, show me more, the next lot
+MAIN CONTENT: skip to main article, skip to main body, main body, main content, skip to content
+READ: read, read it, keep reading, read on
+SUMMARY: brief summary, summarise this page, give me the gist
+READ COMPLEX WEB: read complex web, complex web
+
+== AI and research
+ASK AI: ask Grok, ask Gemini, ask Claude, ask ChatGPT, ask Perplexity, put this to [AI], check with [AI]
+NEXT AI: next AI, another AI, try another one, the next one please
+TAKE TO AI: take this to [AI], pass this to [AI], hand this to [AI]
+BRING BACK: bring this back, bring it back, fetch the answer
+SEND AGAIN: send that again, ask that again, resend
+COLLECT REFERENCES: collect the references, gather the references, get the references
+COLLECT PAGE: collect this page, save this page, keep this page
+COLLECT INFORMATION: collect this information, gather this information, save this information
+CURATE: curate, tidy this up, sort this out
+PULL THROUGH SEARCH: pull through search, pull through
+SHARP SEARCH: sharp search, quick search
+ELITE SEARCH: elite search, intelligent search
+KEEP: keep, keep it, save this, hold on to this
+REMOVE: remove, take out, drop, get rid of
+
+== Media
+PLAY: play, start playing, put on, play it
+PAUSE: pause, hold on
+RESUME: resume, carry on playing, unpause
+NEXT TRACK: next track, skip this track
+VOLUME: volume up, louder, volume down, quieter, volume [number]
+PLAYLIST: playlist, make a playlist, add to my playlist
+DOWNLOAD: download, save this file, download to [folder]
+
+== Research vocabulary (from triggers.txt)
+SEARCH: search, search for, search about, search up, search out, search around, search online, search the internet, look for, look up, lookup, seek, seek out, hunt for, hunt down, track down, trace, trace back, locate, pinpoint, unearth, uncover, dig up, dig out, ferret out, root out, fish out, sniff out, seek information, get information, get me information, bring me, fetch me, retrieve, pull up, turn up, come up with, show me, give me, get me, find me, find out, find out about, find out more about, find more about, find information, find sources, find material, find resources, find articles, discover, rediscover, identify, spot, light upon, chance upon, stumble upon, query, make enquiries about, enquire about, inquire about, enquire, inquire
+RESEARCH: research, do research, do some research, research into, investigate, investigate into, probe, probe into, explore, explore into, look into, take a look at, have a look at, look at, look through, look over, go into, go over, go through, dig into, dig deeper into, delve into, dive into, dive deep into, deep dive, deep dive into, plunge into, get into, get to the bottom of, get inside, examine, scrutinise, scrutinize, inspect, dissect, unpack, break down, analyse, analyze, consider, contemplate, reflect on, ponder, mull over, think about, think through, work through, weigh, study, study up on, do a study, research the background, learn about, learn, learn more about, read up on, read about, read into, brush up on, freshen up on, bone up on, swot up on, familiarise myself with, familiarize myself with, get acquainted with, get to know, understand, help me understand, make sense of, get a grip on, get a handle on, grasp, fathom, figure out, work out, puzzle out, decode, decipher, illuminate, shed light on, throw light on, clarify, explain, explain to me, tell me about, tell me more about, tell me why, tell me how, inform me about, fill me in on, brief me on, update me on, catch me up on, educate me on, teach me about, enlighten me on, introduce me to, give me an overview, overview, summarise, summarize, outline, sketch out, map out, chart, lay out, set out, walk me through, take me through, guide me through, browse, browse around, survey, scan, skim, peruse, comb through, trawl, trawl through, sift through, rummage through, scour, canvass, reconnoitre, scout, scout for, scout out, follow up on, pursue, look further into, follow the trail
+COMPARE: compare, compare and contrast, contrast, juxtapose, set against, weigh up, weigh against, balance, debate, argue both sides, both sides, for and against, pros and cons, advantages and disadvantages, the case for, the case against, opposing views, rival views, differing views, counterargument, counter argument, the other side, versus, measure against, pit against, see how they differ, distinguish, differentiate, correlate
+EVALUATE: evaluate, appraise, assess, rate, rank, grade, judge, gauge, measure, review, critique, criticise, critically examine, vet, verify, validate, fact check, fact-check, check the facts, test the claims, test, audit, scrutinise the evidence, weigh the evidence, judge the quality, weigh the quality, check the quality, inspect the quality, is it credible, is it reliable, how reliable, how credible, how trustworthy, how good is, is it worth, worth reading, challenge, question, interrogate, cross examine, cross-examine, adjudicate, arbitrate
+GATHER: gather, collect, compile, collate, assemble, amass, accumulate, muster, round up, a roundup of, harvest, source, stock up on, bring together, pull together, put together, build a list, make a list, catalogue, catalog, index, inventory, anthologise, dossier, build a dossier, reading list, bibliography, bundle, group together
+
+== Overlaps settled by context
+- "find" alone is on-page search. "find me", "find out about" and "find information" are web search.
+- "now" and "okay" send only when a brief is waiting to be sent. Otherwise "okay" means yes.
+- "finish" and "complete" send a waiting brief. "finish dictation" and "finish commands" close a session.
+- "carry on" means next in a list and resume while media is paused.
+- "more" gives more results while a search list is active, otherwise scrolls.
+- "play" is media. "download" is files.
+- "explore" is research unless followed by an app name, when it explores that app.
+- "summarise" is research unless he says "this page".
+- "the next one please" is next AI only while at an AI.
+- "go to [name]" goes to any navigable element: link, button, form field, heading, paragraph, image or other control. "go to [number]" works only when a numbered list or grid is already displayed; "go to grid" generates one. If unresolved, open the relevant list. "go to [name] app" or "application" opens the app, and a trailing "up" is heard as "app".

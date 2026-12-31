@@ -5,6 +5,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.pixelinteractor.app.music.MusicRecommender
 import uk.pixelinteractor.app.nav.CommandParser
+import uk.pixelinteractor.app.nav.HeardEntry
+import uk.pixelinteractor.app.nav.HeardRoute
 import uk.pixelinteractor.app.nav.ParsedCommand
 import uk.pixelinteractor.app.profile.FieldMatcher
 import uk.pixelinteractor.app.research.DayRecall
@@ -585,7 +587,7 @@ class CommandParserTest {
     fun watson083NanoConversation() {
         val natural = "I have been thinking about the museum visit and go on Wikipedia later, what should I ask first?"
         val parsed = CommandParser.parse(natural)
-        assertEquals(ParsedCommand.Kind.UNKNOWN, parsed.kind)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, parsed.kind)
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("go on wikipedia").kind)
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("go to wikipedia").kind)
         assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("open wikipedia").kind)
@@ -795,6 +797,8 @@ class CommandParserTest {
         assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("permission").contains("denied"))
         assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("no-recognizer").contains("recognizer"))
         assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("cancelled").contains("cancelled"))
+        assertTrue(uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("permission").contains("hold to talk", ignoreCase = true))
+        assertTrue(!uk.pixelinteractor.app.speech.SpeechListenPolicy.failureMessage("permission").contains("Tap Listen"))
 
         val both = uk.pixelinteractor.app.research.CurationEngine.parse(
             "Bach cello suites must include Pablo Casals must not include shorts"
@@ -843,5 +847,471 @@ class CommandParserTest {
         assertEquals("web-search", uk.pixelinteractor.app.research.StuckSearch.nextAttempt())
         assertTrue(uk.pixelinteractor.app.research.StuckSearch.resumeSpoken().contains("Coming back"))
         assertTrue(uk.pixelinteractor.app.research.StuckSearch.resumeSpoken().contains("youtube-search"))
+    }
+
+    @Test
+    fun watson088NaturalExploreRouting() {
+        fun appRoute(
+            raw: String,
+            state: uk.pixelinteractor.app.nav.HeardRoute.State = uk.pixelinteractor.app.nav.HeardRoute.State()
+        ): uk.pixelinteractor.app.nav.HeardRoute.Decision {
+            val cleaned = uk.pixelinteractor.app.research.RequestCleaner.cleanUtterance(raw).ifBlank { raw }
+            CommandParser.parse(cleaned)
+            return uk.pixelinteractor.app.nav.HeardRoute.decide(cleaned, state)
+        }
+
+        data class Case(
+            val spoken: String,
+            val action: uk.pixelinteractor.app.nav.HeardRoute.Action,
+            val topicContains: String = "",
+            val state: uk.pixelinteractor.app.nav.HeardRoute.State = uk.pixelinteractor.app.nav.HeardRoute.State()
+        )
+
+        val cases = listOf(
+            Case("search for deep military strategy", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "deep military strategy"),
+            Case("I want to explore deep military strategy", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "deep military strategy"),
+            Case("Wikipedia, deep military strategy", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH, "deep military strategy"),
+            Case("tell me about Saladin on Wikipedia", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH, "Saladin"),
+            Case("YouTube Bach cello suites", uk.pixelinteractor.app.nav.HeardRoute.Action.YOUTUBE_SEARCH, "Bach cello suites"),
+            Case("wiki pedia saladin", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH, "saladin"),
+            Case("look up wikipedian about crusades", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH, "crusades"),
+            Case("you tube romantic classical music", uk.pixelinteractor.app.nav.HeardRoute.Action.YOUTUBE_SEARCH, "romantic classical music"),
+            Case("what is quantum computing", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "quantum computing"),
+            Case("find me roman pottery", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "roman pottery"),
+            Case("can you find the battle of hastings", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "battle of hastings"),
+            Case("look up Ada Lovelace", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "Ada Lovelace"),
+            Case("Watson tell me about Nelson", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "Nelson"),
+            Case("deep military strategy", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "deep military strategy"),
+            Case("tell me about chess openings", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "chess openings"),
+            Case("search for skipper boats", uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE, "skipper boats"),
+            Case(
+                "search for Bach cello suites must include Pablo Casals must not include shorts",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE,
+                "Bach cello suites"
+            ),
+            Case(
+                "tell me about Saladin on Wikipedia must include crusades must not include game",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_SEARCH,
+                "Saladin"
+            ),
+            Case("Wikipedia", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_HOME),
+            Case("go on wikipedia", uk.pixelinteractor.app.nav.HeardRoute.Action.WIKI_HOME),
+            Case("search", uk.pixelinteractor.app.nav.HeardRoute.Action.ASK_TOPIC),
+            Case("look up", uk.pixelinteractor.app.nav.HeardRoute.Action.ASK_TOPIC),
+            Case("stop", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("go to sleep", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("come back", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("skip this", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("back to the article", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("trust this site", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("avoid this site", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("add this to December", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("list my playlists", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case("read my book", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL),
+            Case(
+                "number 2",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.RESULT_PICK,
+                state = uk.pixelinteractor.app.nav.HeardRoute.State(listActive = true, listSize = 5)
+            ),
+            Case(
+                "must not include shorts",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.CURATION_FOLLOW_UP,
+                state = uk.pixelinteractor.app.nav.HeardRoute.State(listActive = true, listSize = 5)
+            ),
+            Case(
+                "Saladin",
+                uk.pixelinteractor.app.nav.HeardRoute.Action.EXPLORE,
+                "Saladin",
+                uk.pixelinteractor.app.nav.HeardRoute.State(awaitingTopic = true)
+            ),
+            Case("web search for TalkBack Pixel help", uk.pixelinteractor.app.nav.HeardRoute.Action.WEB_SEARCH, "TalkBack Pixel help"),
+            Case("open youtube history", uk.pixelinteractor.app.nav.HeardRoute.Action.CONTROL)
+        )
+        assertTrue(cases.size >= 25)
+        for (case in cases) {
+            val decision = appRoute(case.spoken, case.state)
+            assertEquals(case.spoken, case.action, decision.action)
+            if (case.topicContains.isNotBlank()) {
+                assertTrue(
+                    "${case.spoken} topic was ${decision.topic}",
+                    decision.topic.contains(case.topicContains, ignoreCase = true)
+                )
+            }
+            if (case.topicContains.contains("deep")) {
+                assertTrue(decision.topic.contains("deep", ignoreCase = true))
+            }
+        }
+
+        val filtered = appRoute("search for Bach cello suites must include Pablo Casals must not include shorts")
+        assertEquals(listOf("Pablo Casals"), filtered.filters.mustInclude)
+        assertEquals(listOf("shorts"), filtered.filters.mustExclude)
+        assertTrue(filtered.fallbackWeb)
+
+        val wikiFiltered = appRoute("tell me about Saladin on Wikipedia must include crusades must not include game")
+        assertEquals(listOf("crusades"), wikiFiltered.filters.mustInclude)
+        assertEquals(listOf("game"), wikiFiltered.filters.mustExclude)
+
+        val skipper = uk.pixelinteractor.app.research.CurationEngine.parse("search for skipper boats")
+        assertTrue(skipper.mustExclude.isEmpty())
+        assertTrue(skipper.query.contains("skipper"))
+
+        assertEquals("deep military strategy", uk.pixelinteractor.app.research.RequestCleaner.topicFrom("search for deep military strategy"))
+        assertTrue(uk.pixelinteractor.app.research.RequestCleaner.keywords("What is the deep military strategy of Rome?").contains("deep"))
+        assertTrue(!uk.pixelinteractor.app.research.RequestCleaner.keywords("What is the deep military strategy of Rome?").contains("what"))
+
+        val idleFail = uk.pixelinteractor.app.nav.HeardRoute.unhandledSpoken("mmm", listActive = false)
+        assertTrue(idleFail.contains("I heard: mmm"))
+        assertTrue(!idleFail.contains("a number"))
+        val listFail = uk.pixelinteractor.app.nav.HeardRoute.unhandledSpoken("mmm", listActive = true)
+        assertTrue(listFail.contains("a number"))
+
+        assertEquals(ParsedCommand.Kind.STOP_SPEAKING, CommandParser.parse("stop").kind)
+        assertEquals(ParsedCommand.Kind.GO_TO_SLEEP, CommandParser.parse("go to sleep").kind)
+        assertEquals(ParsedCommand.Kind.SKIP_THIS, CommandParser.parse("skip this").kind)
+        assertEquals(ParsedCommand.Kind.WIKI_LOOKUP, CommandParser.parse("Wikipedia").kind)
+        assertEquals("", CommandParser.parse("Wikipedia").argument)
+        assertEquals(ParsedCommand.Kind.RETURN_ARTICLE, CommandParser.parse("back to wikipedia").kind)
+        assertEquals(ParsedCommand.Kind.YOUTUBE_REFUSED, CommandParser.parse("open youtube history").kind)
+        assertEquals(
+            uk.pixelinteractor.app.nav.HeardRoute.Action.UNHANDLED,
+            appRoute("number 2").action
+        )
+        assertTrue(!HeardRoute.unhandledSpoken("number 2", listActive = false).contains("a number"))
+    }
+
+    @Test
+    fun watson089HoldToTalkAndCatchingFixes() {
+        fun realRoute(
+            raw: String,
+            state: HeardRoute.State = HeardRoute.State()
+        ): HeardRoute.Decision {
+            HeardEntry.clean(raw)
+            return HeardEntry.route(raw, state)
+        }
+
+        assertEquals(HeardRoute.Action.EXPLORE, realRoute("research saladin").action)
+        assertTrue(realRoute("research saladin").topic.contains("saladin", ignoreCase = true))
+        assertEquals(HeardRoute.Action.EXPLORE, realRoute("research on saladin").action)
+        assertTrue(realRoute("research on saladin").topic.contains("saladin", ignoreCase = true))
+        assertEquals(HeardRoute.Action.EXPLORE, realRoute("study earliest pottery").action)
+        assertTrue(realRoute("study earliest pottery").topic.contains("pottery", ignoreCase = true))
+        assertEquals(HeardRoute.Action.EXPLORE, realRoute("do some research on deep military strategy").action)
+        assertTrue(realRoute("do some research on deep military strategy").topic.contains("deep military strategy", ignoreCase = true))
+        val filtered = realRoute("research Bach cello suites must include Pablo Casals must not include shorts")
+        assertEquals(HeardRoute.Action.EXPLORE, filtered.action)
+        assertEquals(listOf("Pablo Casals"), filtered.filters.mustInclude)
+        assertEquals(listOf("shorts"), filtered.filters.mustExclude)
+
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("2", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("two", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("number 2", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("open 2", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("read 2", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("play two", 5, 0))
+        assertEquals(0, uk.pixelinteractor.app.research.ResultPick.index("the first one", 5, 0))
+        assertEquals(1, uk.pixelinteractor.app.research.ResultPick.index("second", 5, 0))
+        assertEquals(2, uk.pixelinteractor.app.research.ResultPick.index("third one", 5, 0))
+        assertEquals(null, uk.pixelinteractor.app.research.ResultPick.index("World War 2", 5, 0))
+        assertEquals(
+            HeardRoute.Action.EXPLORE,
+            realRoute("World War 2", HeardRoute.State(listActive = true, listSize = 5)).action
+        )
+        assertEquals(
+            HeardRoute.Action.RESULT_PICK,
+            realRoute("number 2", HeardRoute.State(listActive = true, listSize = 5)).action
+        )
+
+        assertEquals(HeardRoute.Action.YOUTUBE_ASK, realRoute("YouTube").action)
+        val youtubeFollow = realRoute(
+            "Bach cello suites",
+            HeardRoute.State(awaitingTopic = true, awaitingYoutube = true)
+        )
+        assertEquals(HeardRoute.Action.YOUTUBE_SEARCH, youtubeFollow.action)
+        assertTrue(youtubeFollow.topic.contains("Bach cello suites", ignoreCase = true))
+
+        val many = (1..8).map {
+            uk.pixelinteractor.app.research.WikipediaReader.Candidate("Title $it", "Snippet long enough for a Wikipedia result number $it.", "https://en.wikipedia.org/wiki/T$it")
+        }
+        val spoken = uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(many)
+        assertTrue(spoken.contains("1. Title 1"))
+        assertTrue(spoken.contains("5. Title 5"))
+        assertTrue(!spoken.contains("6. Title 6"))
+
+        val machine = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200, maxRestarts = 3, resultTimeoutMs = 1000)
+        val press = machine.onPress(0)
+        assertTrue(press.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StartRecognizer))
+        assertTrue(machine.onReady(10).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.ReadyCue))
+        machine.onPartial("deep military", 100)
+        val restart = machine.onFinal("deep military strategy", 200)
+        assertTrue(restart.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.RestartSegment))
+        machine.onPartial("on Wikipedia", 400)
+        val release = machine.onRelease(800)
+        assertTrue(release.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.ReleaseCue))
+        assertTrue(release.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        assertTrue(release.none { it is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send })
+        val arrived = machine.onFinal("on Wikipedia", 850)
+        val sent = arrived.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single()
+        assertEquals("deep military strategy on Wikipedia", sent.text)
+        assertTrue(machine.onFinal("late duplicate", 900).isEmpty())
+
+        val partialMachine = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200)
+        partialMachine.onPress(0)
+        partialMachine.onReady(10)
+        partialMachine.onPartial("search for saladin", 100)
+        val wait = partialMachine.onRelease(500)
+        assertTrue(wait.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        val fallback = partialMachine.onTimeout()
+        assertEquals(
+            "search for saladin",
+            fallback.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+        assertTrue(partialMachine.onFinal("search for saladin later", 1600).isEmpty())
+
+        val readyFinal = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200, maxRestarts = 0)
+        readyFinal.onPress(0)
+        readyFinal.onFinal("already done", 100)
+        val immediate = readyFinal.onRelease(600)
+        assertEquals(
+            "already done",
+            immediate.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+        assertTrue(immediate.none { it == uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening })
+
+        val shortTap = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 280)
+        shortTap.onPress(0)
+        val kept = shortTap.onRelease(50)
+        assertTrue(kept.none { it == uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Cancel })
+        assertEquals(uk.pixelinteractor.app.speech.HoldToTalkMachine.Phase.TOGGLE_LISTENING, shortTap.phase)
+
+        val toggle = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 280)
+        assertTrue(toggle.onToggle(0).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StartRecognizer))
+        toggle.onFinal("toggle words", 200)
+        val toggleWait = toggle.onToggle(400)
+        assertTrue(toggleWait.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        val toggleDone = toggle.onFinal("", 450)
+        assertEquals(
+            "toggle words",
+            toggleDone.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+
+        val silence = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200)
+        silence.onPress(0)
+        silence.onPartial("hello", 100)
+        val earlyEnd = silence.onFinal("hello there", 200)
+        assertTrue(earlyEnd.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.RestartSegment))
+        assertTrue(silence.onTick(3199).isEmpty())
+        val silenceWait = silence.onTick(3200)
+        assertTrue(silenceWait.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        assertTrue(silenceWait.none { it is uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send })
+        val silenceEnd = silence.onFinal("hello there", 3300)
+        assertEquals(
+            "hello there",
+            silenceEnd.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+        assertTrue(silence.onRelease(3400).isEmpty())
+        assertTrue(silence.onFinal("should ignore", 3500).isEmpty())
+
+        val toggleSilence = uk.pixelinteractor.app.speech.HoldToTalkMachine(minHoldMs = 200)
+        toggleSilence.onToggle(0)
+        toggleSilence.onPartial("toggle pause", 50)
+        assertTrue(toggleSilence.onSegmentEnded(100, silence = true).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.RestartSegment))
+        assertTrue(toggleSilence.onTick(3099).isEmpty())
+        val toggleSilenceWait = toggleSilence.onTick(3100)
+        assertTrue(toggleSilenceWait.contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StopListening))
+        val toggleSilenceEnd = toggleSilence.onFinal("toggle pause", 3200)
+        assertEquals(
+            "toggle pause",
+            toggleSilenceEnd.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Send>().single().text
+        )
+        assertEquals(uk.pixelinteractor.app.speech.HoldToTalkMachine.Phase.IDLE, toggleSilence.phase)
+        assertTrue(toggleSilence.onToggle(3100).contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.StartRecognizer))
+
+        val noSpeech = uk.pixelinteractor.app.speech.HoldToTalkMachine(startWaitMs = 8000)
+        noSpeech.onPress(0)
+        assertTrue(noSpeech.onTick(7999).isEmpty())
+        val none = noSpeech.onTick(8000)
+        assertTrue(none.filterIsInstance<uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Speak>().single().message.contains("did not hear"))
+        assertEquals(3000L, uk.pixelinteractor.app.speech.HoldToTalkMachine.SILENCE_MS)
+
+        val paused = uk.pixelinteractor.app.speech.HoldToTalkMachine()
+        paused.onPress(0)
+        assertTrue(paused.onPause().contains(uk.pixelinteractor.app.speech.HoldToTalkMachine.Effect.Cancel))
+        assertEquals(uk.pixelinteractor.app.speech.HoldToTalkMachine.Phase.IDLE, paused.phase)
+
+        assertEquals(
+            "Talk to Watson. Double tap, then speak. Double tap again or pause three seconds to send.",
+            uk.pixelinteractor.app.speech.HoldToTalkButton.LABEL
+        )
+        assertTrue(!uk.pixelinteractor.app.speech.SpeechListenPolicy.AUTO_LISTEN)
+    }
+
+    @Test
+    fun watson090TalkCommands() {
+        fun kind(raw: String) = uk.pixelinteractor.app.talk.TalkCommands.parse(raw).kind
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("go to bbc"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("open guardian"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("visit wikipedia"))
+        assertTrue(uk.pixelinteractor.app.talk.TalkCommands.looksLikeDomain("bbc dot co dot uk"))
+        assertEquals("bbc.co.uk", uk.pixelinteractor.app.talk.TalkCommands.spokenAddress("bbc dot co dot uk"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH, kind("search the web for saladin"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.BACK, kind("go back"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.FORWARD, kind("go forward"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RELOAD, kind("reload"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.NEXT, kind("more"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PREVIOUS, kind("previous"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.AGAIN, kind("again"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.HEADINGS, kind("headings"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.LINKS, kind("links"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLICK, kind("click continue"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLICK, kind("follow user guide"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.FORM, kind("what's on the form"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.TYPE_INTO, kind("type hello into email"))
+        assertEquals("hello", uk.pixelinteractor.app.talk.TalkCommands.parse("type hello into email").argument)
+        assertEquals("email", uk.pixelinteractor.app.talk.TalkCommands.parse("type hello into email").target)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.TYPE, kind("type hello"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SELECT_FROM, kind("select blue from colour"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.TICK, kind("tick newsletter"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.UNTICK, kind("untick newsletter"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLEAR, kind("clear email"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PAGE_SEARCH, kind("search this page for ships"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SUBMIT, kind("submit"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SET_SLIDER, kind("set volume slider to 50 percent"))
+        assertEquals(50, uk.pixelinteractor.app.talk.TalkCommands.parse("set volume slider to 50 percent").number)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.VOLUME_UP, kind("increase volume"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PAGE_VOLUME_UP, kind("page volume up"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PLAY, kind("play"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.VOLUME_UP, kind("volume up"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SET_VOLUME, kind("set volume to 4"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SAVE_THIS, kind("save this"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SAVE_PAGE, kind("save this page"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.REMEMBER, kind("remember that the meeting is Tuesday"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.READ_NOTES, kind("read my notes"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.DELETE_NOTE, kind("delete my last note"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("2"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH, kind("deep military strategy"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH, kind("World War 2"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("open 2"))
+        assertEquals(2, uk.pixelinteractor.app.talk.TalkCommands.parse("open 2").number)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("open the first one"))
+        assertEquals(1, uk.pixelinteractor.app.talk.TalkCommands.parse("open the first one").number)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("open two"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("click 3"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("link 3"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("read the second one"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("go to 2"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("choose 2"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.JUMP_HEADING, kind("go to heading 2"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("take me to bbc"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("please go on wikipedia"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLICK, kind("click on continue"))
+        assertEquals("continue", uk.pixelinteractor.app.talk.TalkCommands.parse("click the continue button").argument)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.VOLUME_UP, kind("louder"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.VOLUME_DOWN, kind("turn the volume down"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.STOP, kind("stop"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.NEXT, kind("read this page"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.LINKS, kind("what can I click"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PAGE_SEARCH, kind("search this site for ships"))
+        assertEquals("Ahsan@example.org", uk.pixelinteractor.app.talk.TalkCommands.parse("type Ahsan@example.org in the email box").argument)
+        assertEquals("email", uk.pixelinteractor.app.talk.TalkCommands.parse("type Ahsan@example.org in the email box").target)
+        assertEquals("Hello there", uk.pixelinteractor.app.talk.TalkCommands.parse("write Hello there into notes").argument)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.TICK, kind("check newsletter"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.UNTICK, kind("uncheck newsletter"))
+        assertEquals("Keep the BBC note.", uk.pixelinteractor.app.talk.TalkCommands.parse("remember Keep the BBC note.").argument)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("can you open bbc please."))
+        val mixed = uk.pixelinteractor.app.talk.ResearchSearch.decodeUrl("https://duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.bbc.co.uk%2F")
+        assertEquals("https://www.bbc.co.uk/", mixed)
+        assertEquals(
+            "https://www.bbc.co.uk/",
+            uk.pixelinteractor.app.talk.ResearchSearch.decodeUrl("https://www.google.com/url?q=https://www.bbc.co.uk/&sa=U")
+        )
+        val bing = "a1" + java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("https://www.bbc.co.uk/".toByteArray())
+        assertEquals(
+            "https://www.bbc.co.uk/",
+            uk.pixelinteractor.app.talk.ResearchSearch.decodeUrl("https://www.bing.com/ck/a?u=$bing")
+        )
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("I'd like to visit wikipedia"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLICK, kind("press on continue"))
+        assertEquals("blue", uk.pixelinteractor.app.talk.TalkCommands.parse("select blue").argument)
+        assertEquals("Tuesday meeting", uk.pixelinteractor.app.talk.TalkCommands.parse("save note Tuesday meeting").argument)
+        assertTrue(uk.pixelinteractor.app.talk.ResearchSearch.googleUrl("saladin").contains("hl=en-GB"))
+        assertTrue(uk.pixelinteractor.app.talk.ResearchSearch.bingUrl("saladin").contains("form=QBLH"))
+        assertTrue(uk.pixelinteractor.app.talk.ResearchSearch.bingUrl("saladin").contains("mkt=en-GB"))
+        assertEquals("https://www.bbc.com/news", uk.pixelinteractor.app.talk.PageDriver.httpsUrl("http://www.bbc.com/news"))
+        val junk = uk.pixelinteractor.app.research.WebSearch.Hit("Expedia", "https://www.expedia.com/", "hotels")
+        val good = uk.pixelinteractor.app.research.WebSearch.Hit("Stoicism", "https://en.wikipedia.org/wiki/Stoicism", "philosophy")
+        assertTrue(!uk.pixelinteractor.app.research.WebSearch.relevant(junk, "stoicism"))
+        assertTrue(uk.pixelinteractor.app.research.WebSearch.relevant(good, "stoicism"))
+        assertTrue(uk.pixelinteractor.app.research.WebSearch.keepEngine(listOf(junk, junk, junk), "stoicism").isEmpty())
+        val urlSafe = "a1" + java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("https://www.bbc.co.uk/news".toByteArray())
+        assertEquals(
+            "https://www.bbc.co.uk/news",
+            uk.pixelinteractor.app.talk.ResearchSearch.decodeUrl("https://www.bing.com/ck/a?u=$urlSafe")
+        )
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("the first one"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PICK, kind("first one"))
+        assertEquals(1, uk.pixelinteractor.app.talk.TalkCommands.parse("open the first result").number)
+        assertEquals(2, uk.pixelinteractor.app.talk.TalkCommands.parse("result 2").number)
+        assertEquals(2, uk.pixelinteractor.app.talk.TalkCommands.parse("option 2").number)
+        assertEquals(2, uk.pixelinteractor.app.talk.TalkCommands.parse("select 2").number)
+        assertEquals(2, uk.pixelinteractor.app.talk.TalkCommands.parse("tap 2").number)
+        assertEquals(2, uk.pixelinteractor.app.talk.TalkCommands.parse("item 2").number)
+        assertEquals(10, uk.pixelinteractor.app.talk.TalkCommands.parse("tenth").number)
+        assertEquals(12, uk.pixelinteractor.app.talk.TalkCommands.parse("twelve").number)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SET_VOLUME, kind("set the volume to 4"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SET_VOLUME, kind("volume 4"))
+        assertTrue(uk.pixelinteractor.app.talk.TalkCommands.parse("volume 50 percent").percent)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.VOLUME_UP, kind("turn up the volume"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.VOLUME_DOWN, kind("lower the volume"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.MUTE, kind("mute"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PAGE_VOLUME_UP, kind("turn the page volume up"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PAGE_VOLUME_SET, kind("page volume 40"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.CLICK, kind("tap continue"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.FORM, kind("what is on this form"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.FORM, kind("fields"))
+        assertEquals("hello", uk.pixelinteractor.app.talk.TalkCommands.parse("enter hello into email").argument)
+        assertEquals("email", uk.pixelinteractor.app.talk.TalkCommands.parse("fill in email with hello").target)
+        assertEquals("hello", uk.pixelinteractor.app.talk.TalkCommands.parse("fill in email with hello").argument)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.TICK, kind("turn on newsletter"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.UNTICK, kind("switch off newsletter"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SELECT_FROM, kind("set colour to blue"))
+        assertEquals("blue", uk.pixelinteractor.app.talk.TalkCommands.parse("set colour to blue").argument)
+        assertEquals("colour", uk.pixelinteractor.app.talk.TalkCommands.parse("set colour to blue").target)
+        assertEquals("email", uk.pixelinteractor.app.talk.TalkCommands.parse("clear the email box").argument)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SAVE_PAGE, kind("save the page"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.SAVE_THIS, kind("save it"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.READ_NOTES, kind("my notes"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.BACK, kind("go back a page"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.MORE_LINKS, kind("next page of links"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.NEXT, kind("scroll down"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.PREVIOUS, kind("scroll up"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.HELP, kind("what can I say"))
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.GO_TO, kind("go to bbc website"))
+        assertEquals("bbc", uk.pixelinteractor.app.talk.TalkCommands.parse("go to bbc website").argument)
+        assertEquals(uk.pixelinteractor.app.talk.TalkCommands.Kind.RESEARCH, kind("tell me about saladin"))
+        val bingHtml = """
+            <ol id="b_results"><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?u=a1${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("https://www.bbc.co.uk/".toByteArray())}">BBC News</a></h2><div class="b_caption"><p>British news</p></div></li></ol>
+        """.trimIndent()
+        val bingHits = uk.pixelinteractor.app.research.WebSearch.parseBing(bingHtml)
+        assertEquals("BBC News", bingHits.first().title)
+        assertEquals("https://www.bbc.co.uk/", bingHits.first().url)
+        assertTrue(bingHits.first().snippet.contains("British news"))
+        val filtered = uk.pixelinteractor.app.research.CurationEngine.parse(
+            "deep military strategy must include strategy must not include game"
+        )
+        assertEquals(listOf("strategy"), filtered.mustInclude)
+        assertEquals(listOf("game"), filtered.mustExclude)
+
+        val notesFile = java.io.File.createTempFile("watson_notes", ".txt")
+        notesFile.deleteOnExit()
+        val notes = uk.pixelinteractor.app.talk.TalkNotes(notesFile)
+        notes.add("BBC", "https://www.bbc.co.uk", "Opening passage")
+        notes.add("Note", "", "remember this")
+        assertTrue(notes.readAloud().contains("Opening passage"))
+        assertTrue(notes.deleteLast())
+        assertTrue(!notes.readAloud().contains("remember this"))
+        val reloaded = uk.pixelinteractor.app.talk.TalkNotes(notesFile)
+        assertTrue(reloaded.readAloud().contains("BBC"))
     }
 }

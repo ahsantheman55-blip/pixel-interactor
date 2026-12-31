@@ -40,6 +40,7 @@ object WatsonSession {
     var statusSink: ((String) -> Unit)? = null
     var shortlistSink: ((List<ShortItem>, Boolean) -> Unit)? = null
     @Volatile var watsonInForeground: Boolean = false
+    @Volatile var keepListening: Boolean = false
     var openEmbedded: ((String, String, String) -> Unit)? = null
     var captureEmbedded: (((String) -> Unit) -> Unit)? = null
     var hideEmbedded: (() -> Unit)? = null
@@ -109,6 +110,9 @@ object WatsonSession {
             },
             canListen = { navigator.awake && !tts.speaking }
         )
+        WatsonAccessibilityService.instance?.onLearnedControl = { label, viewId ->
+            // Bound again from TalkController when learning starts.
+        }
         WatsonAccessibilityService.instance?.onAppChanged = { pkg ->
             store.update { it.copy(lastApp = pkg) }
             if (pkg.isNotBlank()) {
@@ -120,7 +124,7 @@ object WatsonSession {
     }
 
     fun maybeListen() {
-        // 0.8.7 listens only when Listen is tapped.
+        // 0.8.9 listens only while Hold to talk is held, or in toggle mode.
     }
 
     fun forceListen() {
@@ -136,13 +140,13 @@ object WatsonSession {
     private fun explainListenFailure(context: Context, code: Int) {
         listenFailures++
         if (uk.pixelinteractor.app.speech.SpeechErrors.shouldPromptRetry(code) || code == -1) {
-            speak(context, "Didn't catch that. Tap Listen and try again.")
+            speak(context, "Didn't catch that. Hold to talk and try again.")
             return
         }
         if (explainedListen) return
         explainedListen = true
         val cause = uk.pixelinteractor.app.speech.SpeechErrors.humanName(code)
-        speak(context, "Speech recognition hit a $cause. Tap Listen and try again.")
+        speak(context, "Speech recognition hit a $cause. Hold to talk and try again.")
     }
 
     fun speak(context: Context, text: String, interrupt: Boolean = true) {
@@ -153,7 +157,7 @@ object WatsonSession {
         val music = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive
         val quiet = store.snapshot().watsonMode == "quiet" || store.snapshot().watsonMode == "continuous"
         val voiced = if (quiet && music && spoken.length < 220) spoken.substringBefore(". ").ifBlank { spoken } else spoken
-        tts.speakChunks(uk.pixelinteractor.app.speech.SpeechChunks.split(voiced), interrupt)
+        tts.speakChunks(uk.pixelinteractor.app.speech.SpeechChunks.split(voiced, 3500), interrupt)
     }
 
     fun openUrl(context: Context, url: String, spoken: String) {

@@ -21,6 +21,12 @@ object YouTubeLinks {
         return "https://www.youtube.com/watch?v=$id"
     }
 
+    fun channelUrl(raw: String): String? {
+        val text = raw.trim()
+        val channel = Regex("""youtube\.com/(?:channel/|c/|@)([A-Za-z0-9._-]+)""").find(text) ?: return null
+        return "https://www.youtube.com/${channel.value.substringAfter("youtube.com/")}"
+    }
+
     fun playlistUrl(raw: String): String? {
         val id = playlistId.find(raw)?.groupValues?.get(1) ?: return null
         if (id.equals("HL", ignoreCase = true) || id.equals("WL", ignoreCase = true)) {
@@ -43,7 +49,12 @@ object YouTubeLinks {
     }
 
     fun looksLikeHistoryOrLibrary(command: String): Boolean {
-        return command.contains("history") || command.contains("library") ||
-            command.contains("watch later") || command.contains("watch history")
+        val text = command.lowercase()
+        return text.contains("watch later") || text.contains("watch history") ||
+            text.contains("youtube history") || text.contains("youtube library") ||
+            text.contains("you tube history") || text.contains("you tube library") ||
+            text == "history" || text == "library" ||
+            text.startsWith("open history") || text.startsWith("open library") ||
+            text.startsWith("open youtube history") || text.startsWith("open youtube library")
     }
 }

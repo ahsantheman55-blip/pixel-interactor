@@ -74,6 +74,8 @@ class PhaseTwo(
     private var waitingForNextAi: Boolean = false
     private val conversation = mutableListOf<Pair<String, String>>()
     private var awaitingWikiTopic: Boolean = false
+    private var awaitingSearchTopic: Boolean = false
+    private var awaitingYoutubeTopic: Boolean = false
     private var wikiCandidates: List<uk.pixelinteractor.app.research.WikipediaReader.Candidate> = emptyList()
     private var lastPickIndex: Int = 0
     private val wikiBook = uk.pixelinteractor.app.research.WikiBook(java.io.File(context.filesDir, "watson_book.md"))
@@ -151,13 +153,38 @@ class PhaseTwo(
             resumeStuckSearch()
             return true
         }
-        if (awaitingWikiTopic && text.isNotBlank() &&
+        if (command.kind == ParsedCommand.Kind.GO_TO_SLEEP) {
+            awaitingWikiTopic = false
+            awaitingSearchTopic = false
+            awaitingYoutubeTopic = false
+        }
+        if ((awaitingWikiTopic || awaitingSearchTopic || awaitingYoutubeTopic) && text.isNotBlank() &&
             command.kind != ParsedCommand.Kind.GO_TO_SLEEP &&
             command.kind != ParsedCommand.Kind.STOP_SPEAKING
         ) {
+            val waitingWiki = awaitingWikiTopic
+            val waitingYoutube = awaitingYoutubeTopic
+            val preview = HeardEntry.route(
+                text,
+                HeardRoute.State(
+                    listActive = listIsActive(),
+                    listSize = listSize(),
+                    awaitingTopic = awaitingSearchTopic || awaitingWikiTopic,
+                    awaitingYoutube = awaitingYoutubeTopic
+                )
+            )
+            if (preview.action != HeardRoute.Action.CONTROL) {
+                awaitingWikiTopic = false
+                awaitingSearchTopic = false
+                awaitingYoutubeTopic = false
+                if (waitingYoutube) searchYoutubeList(text)
+                else if (waitingWiki && preview.action != HeardRoute.Action.WIKI_HOME) startWikipedia(text)
+                else applyHeardRoute(text)
+                return true
+            }
             awaitingWikiTopic = false
-            startWikipedia(text)
-            return true
+            awaitingSearchTopic = false
+            awaitingYoutubeTopic = false
         }
         if (handleBookCommand(text)) return true
         if (handleRuleCommand(text)) return true
@@ -165,32 +192,10 @@ class PhaseTwo(
         if (handleCurationFollowUp(text)) return true
         if (handleSourcesCommand(text)) return true
         if (handleResultPick(text)) return true
-        uk.pixelinteractor.app.research.WebSearch.queryFrom(text)?.let { query ->
-            startWebSearch(query)
-            return true
-        }
-        if (command.kind == ParsedCommand.Kind.WIKI_LOOKUP ||
-            uk.pixelinteractor.app.research.WikipediaReader.extractTopic(text) != null ||
-            uk.pixelinteractor.app.research.WikipediaReader.isHomeRequest(text) ||
-            text.lowercase().startsWith("wikipedia search for ")
-        ) {
-            val topic = command.argument.ifBlank {
-                uk.pixelinteractor.app.research.RequestCleaner.wikiQuery(text)
-                    .takeIf { it.lowercase() !in setOf("wikipedia", "go on wikipedia", "go to wikipedia", "open wikipedia") }
-                    .orEmpty()
-            }
-            startWikipedia(text.ifBlank { topic })
-            return true
-        }
-        if (command.kind == ParsedCommand.Kind.YOUTUBE_SEARCH ||
-            command.kind == ParsedCommand.Kind.YOUTUBE_LECTURE ||
-            youtubeLectureRequest(text) ||
+        if (youtubeLectureRequest(text) ||
             text.lowercase().startsWith("find ") && text.lowercase().contains(" on youtube")
         ) {
-            val query = uk.pixelinteractor.app.research.RequestCleaner.youtubeQuery(
-                command.argument.ifBlank { text }
-            )
-            searchYoutubeList(text.ifBlank { query })
+            searchYoutubeList(text)
             return true
         }
         if (returnYoutubeRequest(text)) {
@@ -276,6 +281,7 @@ class PhaseTwo(
             say("Research is paused for your break. Say resume research when you want to return.")
             return true
         }
+        if (applyHeardRoute(text)) return true
         if (!ModeGate.isContinuous(store.snapshot().watsonMode) && needsAdvice(command.kind)) {
             adviseThenWait(command, raw, service)
             return true
@@ -458,7 +464,7 @@ class PhaseTwo(
                 true
             }
             ParsedCommand.Kind.WIKI_LOOKUP -> {
-                startWikipedia(command.argument)
+                startWikipedia(command.argument.ifBlank { raw })
                 true
             }
             ParsedCommand.Kind.YOUTUBE_LECTURE -> {
@@ -954,11 +960,11 @@ class PhaseTwo(
             say(uk.pixelinteractor.app.research.JournalSpeak.speak(store.snapshot(), store.today()))
             return true
         }
-        if (looksLikeRequest(text)) {
+        if (looksLikeRequest(text) || uk.pixelinteractor.app.research.RequestCleaner.topicFrom(text).isNotBlank()) {
             return false
         }
         if (text.isNotBlank()) {
-            say("I did not catch a request. Tap Listen and say a Wikipedia search, a YouTube search, or a number.")
+            say(HeardRoute.unhandledSpoken(text, listIsActive()))
             return true
         }
         return false
@@ -2480,9 +2486,9 @@ class PhaseTwo(
         persistYoutubeHandoff()
     }
 
-    private fun startWikipedia(topic: String) {
+    private fun startWikipedia(topic: String, fallbackWeb: Boolean = false) {
         saveYoutubePosition()
-        if (topic.isBlank()) {
+        if (topic.isBlank() || uk.pixelinteractor.app.research.RequestCleaner.isWikiHome(topic)) {
             awaitingWikiTopic = true
             openEmbeddedOrUrl(uk.pixelinteractor.app.research.WikipediaReader.HOME, "Wikipedia")
             say("Wikipedia is open. What topic do you want to read?")
@@ -2496,10 +2502,25 @@ class PhaseTwo(
         val clean = uk.pixelinteractor.app.research.RequestCleaner.tidyQuery(
             uk.pixelinteractor.app.research.RequestCleaner.wikiQuery(parsed.query.ifBlank { topic })
         )
+        if (clean.isBlank()) {
+            awaitingSearchTopic = true
+            say(HeardRoute.askTopicSpoken())
+            return
+        }
         lastFilters = parsed
         say("Searching Wikipedia for $clean.")
         background {
-            val candidates = uk.pixelinteractor.app.research.WikipediaReader.searchCandidates(clean)
+            var usedQuery = clean
+            var candidates = uk.pixelinteractor.app.research.WikipediaReader.searchCandidates(clean)
+            var keywordRetry = false
+            if (candidates.isEmpty()) {
+                val keywords = uk.pixelinteractor.app.research.RequestCleaner.keywords(clean)
+                if (keywords.isNotBlank() && !keywords.equals(clean, ignoreCase = true)) {
+                    keywordRetry = true
+                    usedQuery = keywords
+                    candidates = uk.pixelinteractor.app.research.WikipediaReader.searchCandidates(keywords)
+                }
+            }
             val pool = candidates.map {
                 uk.pixelinteractor.app.research.CurationEngine.Item(it.title, it.snippet, it.url, source = "wikipedia")
             }
@@ -2507,8 +2528,19 @@ class PhaseTwo(
             val curated = uk.pixelinteractor.app.research.CurationEngine.apply(pool, parsed, ruleBook)
             main.post {
                 if (candidates.isEmpty()) {
+                    if (fallbackWeb) {
+                        val retryNote = if (keywordRetry) {
+                            "Wikipedia had nothing for $clean, including the keywords $usedQuery. "
+                        } else {
+                            "Wikipedia had nothing for $clean. "
+                        }
+                        say("${retryNote}Searching the web for $clean.")
+                        startWebSearch(rebuildFiltered(clean, parsed))
+                        return@post
+                    }
                     markStuck(clean, "wikipedia", parsed, "Wikipedia search", "the Wikipedia search returned no results", "wikipedia-search")
-                    say("I am stuck. The Wikipedia search for $clean returned no results.")
+                    val retryNote = if (keywordRetry) " I also tried the keywords $usedQuery." else ""
+                    say("I am stuck. The Wikipedia search for $clean returned no results.$retryNote")
                     return@post
                 }
                 if (curated.items.isEmpty()) {
@@ -2516,7 +2548,7 @@ class PhaseTwo(
                     say(curated.spokenEmpty)
                     return@post
                 }
-                wikiCandidates = curated.items.map {
+                wikiCandidates = curated.items.take(5).map {
                     uk.pixelinteractor.app.research.WikipediaReader.Candidate(it.title, it.snippet, it.url)
                 }
                 activeListKind = "wikipedia"
@@ -2525,8 +2557,21 @@ class PhaseTwo(
                     wikiCandidates.map { ShortItem(it.title, it.snippet, it.url, "wikipedia") },
                     !sandbox()
                 )
-                say("${uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(wikiCandidates)} ${curated.report}")
+                val retryNote = if (keywordRetry) "Wikipedia had nothing for the full wording, so I tried the keywords $usedQuery. " else ""
+                say("$retryNote${uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(wikiCandidates)} ${curated.report}")
             }
+        }
+    }
+
+    private fun rebuildFiltered(
+        query: String,
+        parsed: uk.pixelinteractor.app.research.CurationEngine.Filters
+    ): String {
+        return buildString {
+            append(query)
+            if (parsed.mustInclude.isNotEmpty()) append(" must include ${parsed.mustInclude.joinToString(" and ")}")
+            if (parsed.mustExclude.isNotEmpty()) append(" must not include ${parsed.mustExclude.joinToString(" and ")}")
+            if (parsed.highQuality) append(" high quality")
         }
     }
 
@@ -2583,7 +2628,9 @@ class PhaseTwo(
             uk.pixelinteractor.app.research.RequestCleaner.youtubeQuery(parsed.query.ifBlank { spokenTopic })
         )
         if (query.isBlank()) {
-            say("Say the YouTube search words, or open a Wikipedia article first.")
+            awaitingYoutubeTopic = true
+            awaitingSearchTopic = true
+            say("What should I search for on YouTube?")
             return
         }
         val article = uk.pixelinteractor.app.research.SessionHandoff.current
@@ -2599,7 +2646,7 @@ class PhaseTwo(
             }
             lastFullItems = pool
             val curated = uk.pixelinteractor.app.research.CurationEngine.apply(pool, parsed, ruleBook)
-            val kept = curated.items.mapNotNull { item -> hits.firstOrNull { it.watchUrl() == item.url } }
+            val kept = curated.items.mapNotNull { item -> hits.firstOrNull { it.watchUrl() == item.url } }.take(5)
             main.post {
                 if (hits.isEmpty()) {
                     val saved = if (article.active) "Saved your place in ${article.title}. " else ""
@@ -2732,8 +2779,9 @@ class PhaseTwo(
     private fun handleRuleCommand(text: String): Boolean {
         val value = text.lowercase().trim()
         return when {
-            value == "trust this site" || value.startsWith("trust ") -> {
-                val domain = currentDomain().ifBlank { value.removePrefix("trust ").removePrefix("this site").trim() }
+            value == "trust this site" || value == "trust this website" ||
+                (value.startsWith("trust ") && looksLikeTrustTarget(value.removePrefix("trust ").trim())) -> {
+                val domain = currentDomain().ifBlank { value.removePrefix("trust ").removePrefix("this site").removePrefix("this website").trim() }
                 if (domain.isBlank()) say("Open a site first, then say trust this site.")
                 else {
                     ruleBook.trust(domain)
@@ -2741,8 +2789,9 @@ class PhaseTwo(
                 }
                 true
             }
-            value == "avoid this site" || value.startsWith("avoid ") -> {
-                val domain = currentDomain().ifBlank { value.removePrefix("avoid ").removePrefix("this site").trim() }
+            value == "avoid this site" || value == "avoid this website" ||
+                (value.startsWith("avoid ") && looksLikeTrustTarget(value.removePrefix("avoid ").trim())) -> {
+                val domain = currentDomain().ifBlank { value.removePrefix("avoid ").removePrefix("this site").removePrefix("this website").trim() }
                 if (domain.isBlank()) say("Open a site first, then say avoid this site.")
                 else {
                     ruleBook.avoid(domain)
@@ -2754,7 +2803,84 @@ class PhaseTwo(
         }
     }
 
+    fun listIsActive(): Boolean {
+        return wikiCandidates.isNotEmpty() ||
+            webHits.isNotEmpty() ||
+            refHits.isNotEmpty() ||
+            playlistQueue.isNotEmpty() ||
+            uk.pixelinteractor.app.research.YoutubeHandoff.current.results.isNotEmpty()
+    }
+
+    private fun listSize(): Int {
+        return when (activeListKind) {
+            "youtube" -> uk.pixelinteractor.app.research.YoutubeHandoff.current.results.size
+            "playlist" -> playlistQueue.size
+            "web" -> webHits.size
+            "references" -> refHits.size
+            else -> when {
+                wikiCandidates.isNotEmpty() -> wikiCandidates.size
+                uk.pixelinteractor.app.research.YoutubeHandoff.current.results.isNotEmpty() ->
+                    uk.pixelinteractor.app.research.YoutubeHandoff.current.results.size
+                else -> 0
+            }
+        }
+    }
+
+    private fun applyHeardRoute(text: String): Boolean {
+        val decision = HeardEntry.route(
+            text,
+            HeardRoute.State(
+                listActive = listIsActive(),
+                listSize = listSize(),
+                awaitingTopic = awaitingSearchTopic || awaitingWikiTopic,
+                awaitingYoutube = awaitingYoutubeTopic
+            )
+        )
+        return when (decision.action) {
+            HeardRoute.Action.WIKI_HOME -> {
+                startWikipedia("")
+                true
+            }
+            HeardRoute.Action.WIKI_SEARCH -> {
+                startWikipedia(text, fallbackWeb = false)
+                true
+            }
+            HeardRoute.Action.YOUTUBE_SEARCH -> {
+                searchYoutubeList(text)
+                true
+            }
+            HeardRoute.Action.YOUTUBE_ASK -> {
+                awaitingYoutubeTopic = true
+                awaitingSearchTopic = true
+                say("What should I search for on YouTube?")
+                true
+            }
+            HeardRoute.Action.WEB_SEARCH -> {
+                startWebSearch(text)
+                true
+            }
+            HeardRoute.Action.EXPLORE -> {
+                startWikipedia(text, fallbackWeb = true)
+                true
+            }
+            HeardRoute.Action.ASK_TOPIC -> {
+                awaitingSearchTopic = true
+                say(HeardRoute.askTopicSpoken())
+                true
+            }
+            HeardRoute.Action.RESULT_PICK -> handleResultPick(text)
+            HeardRoute.Action.CURATION_FOLLOW_UP -> handleCurationFollowUp(text)
+            HeardRoute.Action.UNHANDLED, HeardRoute.Action.CONTROL -> false
+        }
+    }
+
+    private fun looksLikeTrustTarget(value: String): Boolean {
+        return value.contains('.') || value in setOf("this site", "this website", "this page")
+    }
+
     private fun handleCurationFollowUp(text: String): Boolean {
+        if (!listIsActive()) return false
+        if (text.equals("skip this", true) || text.equals("skip", true)) return false
         val follow = uk.pixelinteractor.app.research.CurationEngine.followUp(text) ?: return false
         if (text.equals("loosen filter", true) || text.equals("loosen the filter", true)) {
             say("The filters stay in force. I will not loosen them unless you give a new search.")
@@ -2804,10 +2930,10 @@ class PhaseTwo(
             }
             "web" -> {
                 webHits = curated.items.map { uk.pixelinteractor.app.research.WebSearch.Hit(it.title, it.url, it.snippet) }
-                say(webHits.mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
+                say(webHits.take(5).mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
             }
             else -> {
-                wikiCandidates = curated.items.map {
+                wikiCandidates = curated.items.take(5).map {
                     uk.pixelinteractor.app.research.WikipediaReader.Candidate(it.title, it.snippet, it.url)
                 }
                 say(uk.pixelinteractor.app.research.WikipediaReader.spokenCandidates(wikiCandidates))
@@ -2841,13 +2967,13 @@ class PhaseTwo(
                     say(curated.spokenEmpty.ifBlank { "I could not find external links for ${article.title}." })
                     return@post
                 }
-                refHits = curated.items.map {
+                refHits = curated.items.take(5).map {
                     uk.pixelinteractor.app.research.WikipediaReader.Candidate(it.title, it.snippet, it.url)
                 }
                 activeListKind = "references"
                 lastPickIndex = 0
                 showShortlist(refHits.map { ShortItem(it.title, it.url, it.url, "reference") }, !sandbox())
-                say(refHits.mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
+                say(refHits.take(5).mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it.")
             }
         }
         return true
@@ -2881,11 +3007,11 @@ class PhaseTwo(
                     say(curated.spokenEmpty)
                     return@post
                 }
-                webHits = curated.items.map { uk.pixelinteractor.app.research.WebSearch.Hit(it.title, it.url, it.snippet) }
+                webHits = curated.items.take(5).map { uk.pixelinteractor.app.research.WebSearch.Hit(it.title, it.url, it.snippet) }
                 activeListKind = "web"
                 lastPickIndex = 0
                 showShortlist(webHits.map { ShortItem(it.title, it.snippet, it.url, "web") }, !sandbox())
-                say(webHits.mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it. ${curated.report}")
+                say(webHits.take(5).mapIndexed { i, hit -> "${i + 1}. ${hit.title}" }.joinToString(". ") + ". Say a number to open it. ${curated.report}")
             }
         }
     }

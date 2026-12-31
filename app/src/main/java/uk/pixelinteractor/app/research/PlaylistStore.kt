@@ -27,6 +27,21 @@ class PlaylistStore(private val file: File) {
         return updated to created
     }
 
+    fun remove(name: String, url: String): Boolean {
+        val playlist = find(name) ?: return false
+        val kept = playlist.items.filterNot { it.url == url || it.source == url }
+        if (kept.size == playlist.items.size) return false
+        playlists = playlists.map { if (it.name.equals(playlist.name, true)) playlist.copy(items = kept) else it }.toMutableList()
+        save()
+        return true
+    }
+
+    fun spokenItems(name: String): String {
+        val playlist = find(name) ?: return "I could not find a playlist called $name."
+        if (playlist.items.isEmpty()) return "${playlist.name} is empty."
+        return playlist.items.mapIndexed { i, item -> "${i + 1}. ${item.title}" }.joinToString(". ")
+    }
+
     fun find(name: String): Playlist? {
         return playlists.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
     }

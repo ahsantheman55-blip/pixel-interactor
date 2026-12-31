@@ -12,6 +12,8 @@ object VoiceSheet {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-GB")
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Watson")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
         }
     }
 
